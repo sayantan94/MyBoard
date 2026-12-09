@@ -34,7 +34,7 @@ export function usePoll<T>(path: string, ms = 5000): [T | undefined, () => void,
   return [data, load, err];
 }
 
-export const fl = (id: number) => `FL-${id}`;
+export const fl = (id: number) => `MB-${id}`;
 
 export function ago(ms: number) {
   const s = Math.max(0, (Date.now() - ms) / 1000);

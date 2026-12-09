@@ -1,5 +1,5 @@
 //! The board: items, their events, agent settings, runs and the Today page, in one SQLite file.
-//! The server and the `fleet` CLI that agents call both open it; WAL plus a busy timeout keeps them apart.
+//! The server and the `myboard` CLI that agents call both open it; WAL plus a busy timeout keeps them apart.
 
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -114,7 +114,7 @@ fn row_item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     })
 }
 
-/// Accepts `7`, `FL-7` or `fl-7`.
+/// Accepts `7`, `MB-7` or `fl-7`.
 pub fn parse_id(s: &str) -> Result<i64> {
     let t = s.trim().trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '-' || c == '#');
     t.parse().map_err(|_| anyhow!("not an item id: {s}"))
@@ -143,7 +143,7 @@ impl Db {
         self.0
             .query_row(&format!("SELECT {COLS} FROM items WHERE id=?"), [id], row_item)
             .optional()?
-            .ok_or_else(|| anyhow!("no item FL-{id}"))
+            .ok_or_else(|| anyhow!("no item MB-{id}"))
     }
 
     pub fn children(&self, id: i64) -> Result<Vec<Item>> {
@@ -189,10 +189,10 @@ impl Db {
         let cur = tx
             .query_row(&format!("SELECT {COLS} FROM items WHERE id=?"), [id], row_item)
             .optional()?
-            .ok_or_else(|| anyhow!("no item FL-{id}"))?;
+            .ok_or_else(|| anyhow!("no item MB-{id}"))?;
         if let Some(v) = p.version {
             if v != cur.version {
-                bail!("conflict: FL-{id} is at version {}, not {v}", cur.version);
+                bail!("conflict: MB-{id} is at version {}, not {v}", cur.version);
             }
         }
         if let Some(s) = &p.stage {
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn parse_ids() {
-        assert_eq!(parse_id("FL-12").unwrap(), 12);
+        assert_eq!(parse_id("MB-12").unwrap(), 12);
         assert_eq!(parse_id("7").unwrap(), 7);
         assert!(parse_id("x").is_err());
     }

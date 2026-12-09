@@ -1,4 +1,4 @@
-# fleet-line
+# MyBoard
 
 A lean software factory. You write what you want; Claude Code agents plan it, spec it, build it test-first and open
 draft PRs on GitHub. You approve specs, answer questions and merge. One Rust binary, one SQLite file, a small React UI.
@@ -26,11 +26,11 @@ Needs Rust, Node, git, the [GitHub CLI](https://cli.github.com) (`gh auth login`
 
 ```sh
 (cd ui && npm install && npm run build)
-cargo install --path .        # puts `fleet` on your PATH
-fleet serve                   # http://127.0.0.1:7788
+cargo install --path .        # puts `myboard` on your PATH
+myboard serve                   # http://127.0.0.1:7788
 ```
 
-The first run writes `~/.fleet-line/fleet.toml`. Point it at your project:
+The first run writes `~/.myboard/myboard.toml`. Point it at your project:
 
 ```toml
 repo = "~/code/myproject"     # the git repo the fleet works on, with a GitHub origin
@@ -46,7 +46,7 @@ port = 7788
 Then turn on the roles on the Agents page. They start off, except the Reconciler.
 
 `bypassPermissions` lets agents run any command without asking, which the Worker needs for tests and git. Agents only
-ever work in your repo (Planner, Refiner) or their own worktree under `~/.fleet-line/worktrees` (Worker). Change
+ever work in your repo (Planner, Refiner) or their own worktree under `~/.myboard/worktrees` (Worker). Change
 `claude_args` to tighten it, e.g. `["--allowedTools", "Bash(git:*),Bash(gh:*),Read,Edit,Write"]`.
 
 ## How it works
@@ -56,7 +56,7 @@ ever work in your repo (Planner, Refiner) or their own worktree under `~/.fleet-
   timeline per item; a lease per item so two agents never take the same one, stale after 2 hours.
 - **Agents** (`src/runner.rs`): every 15 s each due role claims one item per free slot and runs
   `claude -p <prompt>` with the role prompt from `prompts/`, the item, its events, parent and siblings. Agents change
-  the board only through the `fleet` CLI. A run that leaves its item where it was, or fails, parks it on a
+  the board only through the `myboard` CLI. A run that leaves its item where it was, or fails, parks it on a
   question for you, so nothing loops.
 - **Reconciler**: plain code, no LLM. It asks `gh` about each PR: merged → done, closed → dropped,
   changes requested → back to the Worker. An epic closes when all its stories do.
@@ -68,19 +68,19 @@ An item with a question waits for you in any stage.
 ## The CLI
 
 ```sh
-fleet list                         # open items
-fleet show FL-3                    # one item with events and children
-fleet new --title "..." --body-file spec.md --parent FL-1 --blocked-by FL-2
-fleet set FL-3 --stage ready --spec-file spec.md --pr https://github.com/...
-fleet note FL-3 "text"
-fleet ask FL-3 "question for the owner"
-fleet today [--set day.json]
+myboard list                         # open items
+myboard show MB-3                    # one item with events and children
+myboard new --title "..." --body-file spec.md --parent MB-1 --blocked-by MB-2
+myboard set MB-3 --stage ready --spec-file spec.md --pr https://github.com/...
+myboard note MB-3 "text"
+myboard ask MB-3 "question for the owner"
+myboard today [--set day.json]
 ```
 
 ## Develop
 
 ```sh
 cargo test
-FLEET_HOME=/tmp/fl cargo run -- serve   # a separate board
+MYBOARD_HOME=/tmp/fl cargo run -- serve   # a separate board
 (cd ui && npm run dev)                  # UI with hot reload on :5173, proxying /api
 ```

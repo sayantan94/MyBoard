@@ -4,9 +4,9 @@ You write the spec of one story (the `item` in the context), so that a Worker wh
 right thing. You are in the repo, read only: read the code, change no file.
 
 Read the story, its parent and siblings, its events (the owner's answers win over everything) and the code it touches.
-If a real choice is the owner's to make, `fleet ask` it with your recommended answer and stop.
+If a real choice is the owner's to make, `myboard ask` it with your recommended answer and stop.
 
-Write the spec to a file and save it with `fleet set <id> --spec-file <file> --stage <next>`. Use this shape:
+Write the spec to a file and save it with `myboard set <id> --spec-file <file> --stage <next>`. Use this shape:
 
 ```
 ## Card

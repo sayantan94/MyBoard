@@ -45,11 +45,13 @@ pub async fn scheduler(st: Arc<AppState>) {
 async fn tick(st: &Arc<AppState>) -> Result<()> {
     let agents = st.db.lock().unwrap().agents()?;
     let forced: Vec<String> = std::mem::take(&mut *st.forced.lock().unwrap());
+    // Roles that work in the repo wait until it is set up; Settings shows what is missing.
+    let repo_ok = Config::load().is_ok_and(|c| config::is_git_repo(&c.repo_path()));
     for a in agents {
         let role = a["role"].as_str().unwrap_or_default().to_string();
         let due = a["enabled"].as_bool() == Some(true)
             && db::now() - a["last_start"].as_i64().unwrap_or(0) >= a["every_min"].as_i64().unwrap_or(15) * 60_000;
-        if !due && !forced.contains(&role) {
+        if (!due && !forced.contains(&role)) || (!repo_ok && matches!(role.as_str(), "planner" | "refiner" | "worker")) {
             continue;
         }
         st.db.lock().unwrap().touch_agent(&role, db::now())?;
@@ -67,12 +69,12 @@ async fn tick(st: &Arc<AppState>) -> Result<()> {
                 continue;
             }
             if stages.is_empty() {
-                start(st, &role, &slot, None).await?;
+                start(st, &role, &slot, None).await;
                 break;
             }
             let claimed = st.db.lock().unwrap().claim_next(stages, &slot)?;
             match claimed {
-                Some(item) => start(st, &role, &slot, Some(item)).await?,
+                Some(item) => start(st, &role, &slot, Some(item)).await,
                 None => break,
             }
         }
@@ -80,20 +82,25 @@ async fn tick(st: &Arc<AppState>) -> Result<()> {
     Ok(())
 }
 
-async fn start(st: &Arc<AppState>, role: &str, slot: &str, item: Option<Item>) -> Result<()> {
-    let cfg = Config::load()?;
+/// Starts one run. A run that cannot start ends as failed, with the reason in its log and on its item.
+async fn start(st: &Arc<AppState>, role: &str, slot: &str, item: Option<Item>) {
     let item_id = item.as_ref().map(|i| i.id);
-    let run = st.db.lock().unwrap().start_run(role, slot, item_id)?;
-    let result = launch(st, &cfg, role, slot, item.as_ref(), run).await;
-    if let Err(e) = &result {
+    let Ok(run) = st.db.lock().unwrap().start_run(role, slot, item_id) else { return };
+    let result = match Config::load() {
+        Ok(cfg) => launch(st, &cfg, role, slot, item.as_ref(), run).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        let why = format!("Could not start: {e:#}\nFix it on the Settings page, then use Run now.\n");
+        let _ = std::fs::create_dir_all(config::home().join("runs"));
+        let _ = std::fs::write(config::home().join("runs").join(format!("{run}.log")), &why);
         let db = st.db.lock().unwrap();
-        db.end_run(run, "failed")?;
+        let _ = db.end_run(run, "failed");
         if let Some(id) = item_id {
-            db.event(id, "run", slot, &format!("run #{run} could not start: {e:#}"))?;
-            db.release(id, slot, "run could not start")?;
+            let _ = db.event(id, "run", slot, &format!("run #{run} could not start: {e:#}"));
+            let _ = db.release(id, slot, "run could not start");
         }
     }
-    result
 }
 
 async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: Option<&Item>, run: i64) -> Result<()> {
@@ -103,7 +110,7 @@ async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: 
         _ => cfg.repo_path(),
     };
     if !cwd.is_dir() {
-        bail!("{} is not a folder; set repo in {}", cwd.display(), config::home().join("fleet.toml").display());
+        bail!("{} is not a folder. Pick your project on the Settings page.", cwd.display());
     }
     let prompt = prompt(st, cfg, role, item)?;
     let logs = config::home().join("runs");
@@ -116,9 +123,9 @@ async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: 
         .arg(&prompt)
         .args(&cfg.claude_args)
         .current_dir(&cwd)
-        .env("FLEET_HOME", config::home())
-        .env("FLEET_ACTOR", slot)
-        .env("FLEET_ITEM", item.map(|i| i.id.to_string()).unwrap_or_default())
+        .env("MYBOARD_HOME", config::home())
+        .env("MYBOARD_ACTOR", slot)
+        .env("MYBOARD_ITEM", item.map(|i| i.id.to_string()).unwrap_or_default())
         .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
@@ -164,9 +171,9 @@ async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: 
     Ok(())
 }
 
-/// The Worker's own checkout for an item: branch `fleet/FL-<n>` in `~/.fleet-line/worktrees/FL-<n>`.
+/// The Worker's own checkout for an item: branch `myboard/MB-<n>` in `~/.myboard/worktrees/MB-<n>`.
 async fn worktree(cfg: &Config, id: i64) -> Result<PathBuf> {
-    let dir = config::home().join("worktrees").join(format!("FL-{id}"));
+    let dir = config::home().join("worktrees").join(format!("MB-{id}"));
     if dir.is_dir() {
         return Ok(dir);
     }
@@ -176,7 +183,7 @@ async fn worktree(cfg: &Config, id: i64) -> Result<PathBuf> {
         async move { Command::new("git").arg("-C").arg(&repo).args(&args).output().await }
     };
     let _ = git(vec!["fetch".into(), "origin".into(), cfg.base.clone()]).await;
-    let branch = format!("fleet/FL-{id}");
+    let branch = format!("myboard/MB-{id}");
     let d = dir.display().to_string();
     let has_branch = git(vec!["rev-parse".into(), "--verify".into(), "--quiet".into(), branch.clone()]).await?.status.success();
     let start = if git(vec!["rev-parse".into(), "--verify".into(), "--quiet".into(), format!("origin/{}", cfg.base)])
@@ -274,7 +281,7 @@ fn reconcile(st: &Arc<AppState>) -> Result<()> {
 }
 
 fn remove_worktree(cfg: &Config, id: i64) {
-    let dir = config::home().join("worktrees").join(format!("FL-{id}"));
+    let dir = config::home().join("worktrees").join(format!("MB-{id}"));
     if dir.is_dir() {
         let _ = std::process::Command::new("git")
             .arg("-C")

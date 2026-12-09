@@ -1,7 +1,7 @@
 ---
 version: alpha
-name: fleet-line
-description: Design language for fleet-line, adopted from UI Skills (ibelick/ui-skills, MIT).
+name: MyBoard
+description: Design language for MyBoard, adopted from UI Skills (ibelick/ui-skills, MIT).
 colors:
   page-default: "#FFFFFF"
   surface-default: "#FFFFFF"
@@ -62,7 +62,7 @@ typography:
 
 ## Overview
 
-Quiet, editorial, and code-first. fleet-line should feel like a precise developer tool, not a marketing site.
+Quiet, editorial, and code-first. MyBoard should feel like a precise developer tool, not a marketing site.
 
 ## Colors
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, usePoll, ago, fl } from "./api";
+import { useSetup } from "./Settings";
 import { Button, ErrorText, Input, PageHeader, Panel, Sheet, Skeleton, Switch, Tag, cn, surface } from "./ui";
 
 type Agent = { role: string; enabled: boolean; every_min: number; slots: number; last_start: number };
@@ -17,7 +18,7 @@ const TONE: Record<string, "neutral" | "accent" | "danger" | "inverse"> = {
   running: "inverse", ok: "neutral", failed: "danger", timeout: "danger", lost: "danger", stopped: "neutral",
 };
 
-function AgentCard({ a, busy, reload }: { a: Agent; busy: number; reload: () => void }) {
+function AgentCard({ a, busy, reload, blocked }: { a: Agent; busy: number; reload: () => void; blocked: boolean }) {
   const [err, setErr] = useState("");
   const call = (p: Promise<unknown>) => p.then(() => { setErr(""); reload(); }, (e) => setErr(e.message));
   const save = (p: Partial<Agent>) => call(api(`/agents/${a.role}`, "PUT", { ...a, ...p }));
@@ -42,8 +43,9 @@ function AgentCard({ a, busy, reload }: { a: Agent; busy: number; reload: () => 
               onChange={(e) => save({ slots: Number(e.target.value) })} />
           </label>
         )}
-        <Button className="ml-auto" onClick={() => call(api(`/agents/${a.role}/run`, "POST"))}>Run now</Button>
+        <Button className="ml-auto" disabled={blocked} onClick={() => call(api(`/agents/${a.role}/run`, "POST"))}>Run now</Button>
       </div>
+      {blocked && <p className="mt-3 type-body-sm text-content-secondary">Waits for a project. <a className="text-content-accent" href="#/settings">Pick one in Settings</a></p>}
       <p className="mt-3 type-body-sm text-content-muted tabular-nums">Last start {a.last_start ? `${ago(a.last_start)} ago` : "never"}</p>
       <ErrorText>{err}</ErrorText>
     </Panel>
@@ -52,7 +54,8 @@ function AgentCard({ a, busy, reload }: { a: Agent; busy: number; reload: () => 
 
 export function Agents() {
   const [data, reload] = usePoll<{ agents: Agent[]; runs: Run[]; running: number[] }>("/agents", 3000);
-  const [cfg] = usePoll<{ config: Record<string, any>; home: string }>("/config", 60000);
+  const [cfg] = useSetup();
+  const repoOk = cfg?.checks.find((c) => c.id === "repo")?.ok ?? true;
   const [log, setLog] = useState<{ id: number; text: string } | null>(null);
   const showLog = async (id: number) => setLog({ id, text: await api<string>(`/runs/${id}/log`) });
   return (
@@ -61,10 +64,10 @@ export function Agents() {
         title="Agents"
         sub={cfg && (
           <span className="flex flex-wrap gap-x-4 gap-y-1">
-            <span>Repo <code className="type-code text-content-primary">{cfg.config.repo}</code></span>
+            <span>Project <code className="type-code text-content-primary">{cfg.config.repo || "not set"}</code></span>
             <span>Base <code className="type-code text-content-primary">{cfg.config.base}</code></span>
             <span>Tests <code className="type-code text-content-primary">{cfg.config.test || "not set"}</code></span>
-            <span>Settings in <code className="type-code text-content-primary">{cfg.home}/fleet.toml</code></span>
+            <a className="text-content-accent" href="#/settings">Change settings</a>
           </span>
         )}
       />
@@ -73,7 +76,7 @@ export function Agents() {
         <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data.agents.map((a) => (
-              <AgentCard key={a.role} a={a} reload={reload}
+              <AgentCard key={a.role} a={a} reload={reload} blocked={!repoOk && ["planner", "refiner", "worker"].includes(a.role)}
                 busy={data.runs.filter((r) => r.role === a.role && data.running.includes(r.id)).length} />
             ))}
           </div>

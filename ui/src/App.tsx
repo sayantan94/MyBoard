@@ -3,6 +3,7 @@ import { Today } from "./Today";
 import { Board, Actions, ItemPage } from "./Board";
 import { Agents } from "./Agents";
 import { Sessions } from "./Sessions";
+import { Settings, useSetup } from "./Settings";
 import { usePoll, type Item } from "./api";
 import { cn } from "./ui";
 
@@ -12,6 +13,7 @@ const NAV = [
   ["actions", "Actions"],
   ["agents", "Agents"],
   ["sessions", "Sessions"],
+  ["settings", "Settings"],
 ] as const;
 
 function useHash() {
@@ -29,12 +31,14 @@ export function App() {
   const [page, arg] = useHash().split("/");
   const [items] = usePoll<Item[]>("/items", 10000);
   const waiting = items?.filter((i) => i.needs_you).length ?? 0;
+  const [setup] = useSetup();
+  const todo = setup?.checks.filter((c) => !c.ok) ?? [];
   const current = page === "item" ? "board" : page;
   return (
     <div className="flex h-dvh flex-col">
       <nav aria-label="Main" className="border-b border-line bg-page pt-[env(safe-area-inset-top)]">
         <div className="container-7xl flex h-14 items-center gap-1 overflow-x-auto">
-          <a href="#/today" className="mr-4 font-mono text-sm font-medium">fleet-line</a>
+          <a href="#/today" className="mr-4 font-mono text-sm font-medium">MyBoard</a>
           {NAV.map(([k, label]) => (
             <a
               key={k}
@@ -53,6 +57,15 @@ export function App() {
           ))}
         </div>
       </nav>
+      {setup && !setup.ready && page !== "settings" && (
+        <div role="status" className="border-b border-line bg-fill-accent">
+          <div className="container-7xl flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+            <span className="font-medium text-content-accent">Finish setup to start the agents</span>
+            <span className="min-w-0 truncate text-content-secondary">{todo[0]?.label}{todo.length > 1 && ` and ${todo.length - 1} more`}</span>
+            <a href="#/settings" className="ml-auto font-medium text-content-accent">Open settings</a>
+          </div>
+        </div>
+      )}
       <main className={cn("min-h-0 flex-1", page === "sessions" ? "flex" : "overflow-y-auto pb-16")}>
         {page === "today" && <Today />}
         {page === "board" && <Board />}
@@ -60,6 +73,7 @@ export function App() {
         {page === "item" && <ItemPage id={Number(arg)} />}
         {page === "agents" && <Agents />}
         {page === "sessions" && <Sessions />}
+        {page === "settings" && <Settings />}
       </main>
     </div>
   );

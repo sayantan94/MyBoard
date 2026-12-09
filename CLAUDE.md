@@ -1,4 +1,4 @@
-# fleet-line
+# MyBoard
 
 A lean software factory: a Rust server (`src/`), role prompts (`prompts/`) and a React UI (`ui/`). README.md says how
 it works. Keep it lean: no new dependency or module without a clear need.

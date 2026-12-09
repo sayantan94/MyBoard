@@ -51,7 +51,7 @@ pub fn spawn(id: u64, title: &str, cwd: &str, cmd: &str) -> anyhow::Result<Arc<S
     let dir = crate::config::expand(cwd);
     c.cwd(&dir);
     c.env("TERM", "xterm-256color");
-    c.env("FLEET_HOME", crate::config::home());
+    c.env("MYBOARD_HOME", crate::config::home());
     if let Ok(exe) = std::env::current_exe() {
         c.env("PATH", format!("{}:{}", exe.parent().unwrap().display(), std::env::var("PATH").unwrap_or_default()));
     }

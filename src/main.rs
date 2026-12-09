@@ -1,4 +1,4 @@
-//! fleet-line: a lean software factory. `fleet serve` runs the board, the agents and Sessions;
+//! MyBoard: a lean software factory. `myboard serve` runs the board, the agents and Sessions;
 //! every other subcommand is the small CLI the agents (and you) use to read and change the board.
 
 mod config;
@@ -42,13 +42,13 @@ pub fn today_date() -> String {
 
 fn open_db() -> Result<Db> {
     std::fs::create_dir_all(config::home())?;
-    Db::open(&config::home().join("fleet.db"))
+    Db::open(&config::home().join("myboard.db"))
 }
 
 // ---------------------------------------------------------------- CLI
 
 #[derive(Parser)]
-#[command(name = "fleet", about = "fleet-line: a lean software factory run by Claude Code agents")]
+#[command(name = "myboard", about = "MyBoard: a lean software factory run by Claude Code agents")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -130,7 +130,7 @@ fn ids(s: &str) -> Result<Vec<i64>> {
 }
 
 fn actor() -> String {
-    std::env::var("FLEET_ACTOR").ok().filter(|s| !s.is_empty()).unwrap_or("you".into())
+    std::env::var("MYBOARD_ACTOR").ok().filter(|s| !s.is_empty()).unwrap_or("you".into())
 }
 
 fn cli(cmd: Cmd) -> Result<()> {
@@ -327,8 +327,38 @@ async fn put_today(State(st): S, Json(v): Json<Value>) -> Api {
     Ok(Json(json!("ok")))
 }
 
-async fn get_config() -> Api {
-    Ok(Json(json!({"config": config::Config::load()?, "home": config::home()})))
+/// Settings and the setup checklist, run off the async threads because the checks shell out.
+async fn setup() -> Api {
+    let v = tokio::task::spawn_blocking(|| -> Result<Value> {
+        let cfg = config::Config::load()?;
+        let checks = config::checks(&cfg);
+        let ready = checks.iter().all(|c| c["ok"] == true);
+        Ok(json!({"config": cfg, "home": config::home(), "checks": checks, "ready": ready}))
+    })
+    .await??;
+    Ok(Json(v))
+}
+
+async fn save_config(State(st): S, Json(cfg): Json<config::Config>) -> Api {
+    if !cfg.repo.trim().is_empty() && !config::expand(cfg.repo.trim()).is_dir() {
+        return Err(anyhow!("{} is not a folder", cfg.repo).into());
+    }
+    cfg.save()?;
+    st.wake.notify_one();
+    setup().await
+}
+
+async fn repos() -> Api {
+    Ok(Json(json!(tokio::task::spawn_blocking(config::find_repos).await?)))
+}
+
+#[derive(Deserialize)]
+struct DetectQ {
+    repo: String,
+}
+
+async fn detect(Query(q): Query<DetectQ>) -> Api {
+    Ok(Json(tokio::task::spawn_blocking(move || config::detect(&config::expand(&q.repo))).await?))
 }
 
 async fn list_sessions(State(st): S) -> Api {
@@ -384,7 +414,7 @@ async fn serve() -> Result<()> {
         next_session: AtomicU64::new(1),
     });
     tokio::spawn(runner::scheduler(st.clone()));
-    let ui = std::env::var("FLEET_UI").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/dist").into());
+    let ui = std::env::var("MYBOARD_UI").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/dist").into());
     let app = Router::new()
         .route("/api/items", get(list_items).post(new_item))
         .route("/api/items/{id}", get(get_item).patch(patch_item))
@@ -395,14 +425,17 @@ async fn serve() -> Result<()> {
         .route("/api/runs/{id}/stop", post(stop_run))
         .route("/api/runs/{id}/log", get(run_log))
         .route("/api/today", get(get_today).put(put_today))
-        .route("/api/config", get(get_config))
+        .route("/api/setup", get(setup))
+        .route("/api/config", put(save_config))
+        .route("/api/repos", get(repos))
+        .route("/api/detect", get(detect))
         .route("/api/sessions", get(list_sessions).post(new_session))
         .route("/api/sessions/{id}", axum::routing::delete(end_session))
         .route("/api/sessions/{id}/ws", get(session_ws))
         .fallback_service(ServeDir::new(&ui).fallback(ServeFile::new(format!("{ui}/index.html"))))
         .with_state(st);
     let addr = format!("127.0.0.1:{}", cfg.port);
-    println!("fleet-line on http://{addr}  (home {})", config::home().display());
+    println!("MyBoard on http://{addr}  (home {})", config::home().display());
     axum::serve(tokio::net::TcpListener::bind(&addr).await?, app).await?;
     Ok(())
 }
