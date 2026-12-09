@@ -6,6 +6,7 @@ import { Sessions } from "./Sessions";
 import { Settings, useSetup } from "./Settings";
 import { usePoll, type Item } from "./api";
 import { cn } from "./ui";
+import { ThemeSwitch } from "./theme";
 
 const NAV = [
   ["today", "Today"],
@@ -46,7 +47,7 @@ export function App() {
   return (
     <div className="flex h-dvh flex-col">
       <header className="shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <div className="container-7xl flex h-12 items-center gap-6">
+        <div className="container-5xl flex h-12 items-center gap-6">
           <a href="#/today" className="inline-flex shrink-0 items-center gap-2 font-[450]"><Logo />MyBoard</a>
           <nav aria-label="Main" className="-mx-2 flex min-w-0 items-center overflow-x-auto">
             {NAV.map(([k, label]) => (
@@ -66,15 +67,18 @@ export function App() {
               </a>
             ))}
           </nav>
+          <div className="ml-auto"><ThemeSwitch /></div>
         </div>
       </header>
       {setup && !setup.ready && page !== "settings" && (
-        <div className="container-3xl mt-4">
+        <div className="container-page mt-4">
+          <div>
           <a href="#/settings" role="status" className="flex items-center gap-3 rounded-lg bg-fill-accent px-3 py-2.5 text-content-accent">
             <span className="font-[450]">Finish setup to start the agents</span>
             <span className="min-w-0 truncate opacity-80">{todo[0]?.label}{todo.length > 1 && ` and ${todo.length - 1} more`}</span>
             <span className="ml-auto shrink-0 font-[450]">Settings</span>
           </a>
+          </div>
         </div>
       )}
       <main className={cn("min-h-0 flex-1", page === "sessions" ? "flex" : "overflow-y-auto pb-24")}>

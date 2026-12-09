@@ -15,7 +15,7 @@ export function useSetup(ms = 30000) {
 }
 
 function Status({ ok }: { ok: boolean }) {
-  return <Icon name={ok ? "done" : "ready"} className={ok ? "" : "text-red-600"} />;
+  return <Icon name={ok ? "done" : "ready"} className={ok ? "" : "text-danger"} />;
 }
 
 /** Claude Code with /mcp open, in a Sessions terminal: for connectors that are not on claude.ai. */
@@ -94,7 +94,7 @@ export function Settings() {
     }
   }, [setup, cfg]);
 
-  if (!setup || !cfg) return <div className="container-3xl pt-14"><SkeletonRows n={4} /></div>;
+  if (!setup || !cfg) return <div className="container-page pt-14"><SkeletonRows n={4} /></div>;
 
   const set = (p: Partial<Config>) => { setCfg({ ...cfg, ...p }); setSaved(""); };
   const pick = async (repo: string) => {
@@ -123,10 +123,10 @@ export function Settings() {
   const parent = (p: string) => p.split("/").slice(0, -1).join("/");
 
   return (
-    <div className="container-3xl">
+    <div className="container-page">
       <PageHeader title="Settings" sub="MyBoard works on one project at a time. Pick it, and the agents can start." />
 
-      <Section label="Setup" aside={<span className={cn("font-[450]", failing.length ? "text-red-600" : "text-content-muted")}>
+      <Section label="Setup" aside={<span className={cn("font-[450]", failing.length ? "text-danger" : "text-content-muted")}>
         {failing.length ? `${failing.length} to do` : "Ready"}</span>}>
         {setup.checks.map((c) => (
           <Row key={c.id} wrap icon={<Status ok={c.ok} />} title={c.label} description={c.fix || undefined} />

@@ -28,9 +28,10 @@ export function nextStep(i: Item) {
   }
 }
 
-export function ItemRow({ i }: { i: Item }) {
+export function ItemRow({ i, wrap }: { i: Item; wrap?: boolean }) {
   return (
     <Row
+      wrap={wrap}
       href={`#/item/${i.id}`}
       icon={<Icon name={stageIcon(i)} />}
       tone={i.needs_you ? "accent" : undefined}
@@ -94,7 +95,7 @@ export function Board() {
     return [label, rows] as const;
   });
   return (
-    <div className="container-3xl">
+    <div className="container-page">
       <PageHeader
         title="Board"
         sub="Everything you asked for, ordered by who acts next."
@@ -126,7 +127,7 @@ export function Actions() {
   const [items] = usePoll<Item[]>("/items");
   const mine = (items ?? []).filter((i) => i.needs_you);
   return (
-    <div className="container-3xl">
+    <div className="container-page">
       <PageHeader title="Actions" sub="Specs to approve, questions to answer and pull requests to review." />
       {!items && <SkeletonRows />}
       {items && mine.length === 0 && (
@@ -144,8 +145,8 @@ export function ItemPage({ id }: { id: number }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  if (loadErr) return <div className="container-3xl pt-14"><ErrorText>{loadErr}</ErrorText></div>;
-  if (!data) return <div className="container-3xl pt-14"><SkeletonRows /></div>;
+  if (loadErr) return <div className="container-page pt-14"><ErrorText>{loadErr}</ErrorText></div>;
+  if (!data) return <div className="container-page pt-14"><SkeletonRows /></div>;
   const { item: i, parent, events, children } = data;
   const open = !["done", "dropped"].includes(i.stage);
   const act = async (action: string) => {
@@ -165,13 +166,13 @@ export function ItemPage({ id }: { id: number }) {
   if (parent) crumbs.push([fl(parent.id), `#/item/${parent.id}`]);
   crumbs.push([fl(i.id)]);
   return (
-    <div className="container-3xl">
+    <div className="container-page">
       <PageHeader
         crumbs={crumbs}
         title={i.title}
         sub={
-          <span className="flex flex-wrap items-center gap-1.5">
-            <Icon name={stageIcon(i)} className={i.needs_you ? "text-content-accent" : ""} />
+          <span className="flex flex-wrap items-center">
+            <Icon name={stageIcon(i)} className={i.needs_you ? "mr-1.5 text-content-accent" : "mr-1.5"} />
             <span className={i.needs_you ? "text-content-accent" : ""}>{STAGE_LABEL[i.stage]}</span>
             <Dot /><span className="capitalize">{i.kind}</span>
             {i.lease && <><Dot />{i.lease} is working on it</>}

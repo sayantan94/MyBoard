@@ -7,16 +7,21 @@ import { Button, ErrorText, Field, Icon, Input, Row, cn } from "./ui";
 
 type Session = { alive: boolean; info: { id: number; title: string; cwd: string; cmd: string; created: number } };
 
-const THEME = {
-  background: "#ffffff", foreground: "#151515", cursor: "#151515", cursorAccent: "#ffffff",
-  selectionBackground: "#e5f0ff", black: "#151515", brightBlack: "#757575", white: "#e5e5e5", brightWhite: "#ffffff",
-};
+/** Terminal colors from the page tokens, so it follows light and dark. */
+function termTheme() {
+  const v = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${n}`).trim();
+  return {
+    background: v("surface"), foreground: v("content-primary"), cursor: v("content-primary"), cursorAccent: v("surface"),
+    selectionBackground: v("fill-accent"), black: v("content-primary"), brightBlack: v("content-secondary"),
+    white: v("content-extra-muted"), brightWhite: v("surface"),
+  };
+}
 
 function Term({ id }: { id: number }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const term = new Terminal({
-      fontSize: 13, fontFamily: '"JetBrains Mono Variable", ui-monospace, monospace', cursorBlink: false, theme: THEME,
+      fontSize: 13, fontFamily: '"JetBrains Mono Variable", ui-monospace, monospace', cursorBlink: false, theme: termTheme(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -33,7 +38,9 @@ function Term({ id }: { id: number }) {
     const ro = new ResizeObserver(resize);
     ro.observe(el.current!);
     term.focus();
-    return () => { ro.disconnect(); sub.dispose(); ws.close(); term.dispose(); };
+    const mo = new MutationObserver(() => { term.options.theme = termTheme(); });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => { mo.disconnect(); ro.disconnect(); sub.dispose(); ws.close(); term.dispose(); };
   }, [id]);
   return <div ref={el} className="h-full w-full" />;
 }
@@ -61,7 +68,7 @@ export function Sessions({ initial }: { initial?: number }) {
   const active = cur ?? list?.[0]?.info.id ?? null;
   const short = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
   return (
-    <div className="container-7xl flex min-h-0 flex-1 flex-col gap-6 pt-8 pb-5 md:flex-row">
+    <div className="container-5xl flex min-h-0 flex-1 flex-col gap-6 pt-8 pb-5 md:flex-row">
       <aside className="flex w-full shrink-0 flex-col md:w-72">
         <h1 className="type-h2 mb-4">Sessions</h1>
         <Field label="Folder">

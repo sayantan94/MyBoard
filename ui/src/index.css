@@ -22,6 +22,32 @@
   --color-content-inverse: #ffffff;
   --color-content-accent: #1f78ff;
   --color-line: #ededed;
+  --color-danger: #dc2626;
+  --color-danger-subtle: #fef2f2;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Dark tokens: the same roles, so components never name a color. */
+.dark {
+  color-scheme: dark;
+  --color-page: #111111;
+  --color-surface: #161616;
+  --color-surface-subtle: #1c1c1c;
+  --color-fill: #161616;
+  --color-fill-subtle: #1c1c1c;
+  --color-fill-strong: #242424;
+  --color-fill-inverse: #ededed;
+  --color-fill-accent: #0f2647;
+  --color-content-primary: #ededed;
+  --color-content-secondary: #a1a1a1;
+  --color-content-muted: #707070;
+  --color-content-extra-muted: #2e2e2e;
+  --color-content-inverse: #151515;
+  --color-content-accent: #5ca1ff;
+  --color-line: #262626;
+  --color-danger: #f87171;
+  --color-danger-subtle: #2a1515;
 }
 
 @utility type-h1 { @apply text-4xl font-[450] leading-tight tracking-tight text-balance; }
@@ -31,6 +57,12 @@
 @utility type-code { @apply font-mono text-xs leading-normal; }
 @utility container-7xl { @apply mx-auto w-full max-w-7xl px-5; }
 @utility container-3xl { @apply mx-auto w-full max-w-3xl px-5; }
+@utility container-5xl { @apply mx-auto w-full max-w-5xl px-5; }
+/* A page: aligned with the header, text kept to a readable width unless a child is marked .wide. */
+@utility container-page {
+  @apply mx-auto w-full max-w-5xl px-5;
+  & > :not(.wide) { @apply max-w-3xl; }
+}
 
 ::selection { background-color: color-mix(in srgb, var(--color-content-extra-muted) 50%, transparent); }
 

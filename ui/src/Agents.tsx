@@ -72,7 +72,7 @@ export function Agents() {
   const [log, setLog] = useState<{ id: number; text: string } | null>(null);
   const showLog = async (id: number) => setLog({ id, text: await api<string>(`/runs/${id}/log`) });
   return (
-    <div className="container-3xl">
+    <div className="container-page">
       <PageHeader
         title="Agents"
         sub={setup && (
@@ -99,7 +99,7 @@ export function Agents() {
               return (
                 <Row
                   key={r.id}
-                  icon={<Icon name={live ? "run" : bad ? "dropped" : "done"} className={bad ? "text-red-600" : ""} />}
+                  icon={<Icon name={live ? "run" : bad ? "dropped" : "done"} className={bad ? "text-danger" : ""} />}
                   title={<>{cap(r.role)}{r.item && <> on <a className="hover:underline" href={`#/item/${r.item}`}>{fl(r.item)}</a></>}</>}
                   meta={<><span className="tabular-nums">#{r.id}</span><Dot />{r.slot}</>}
                   description={runLine(r, live)}

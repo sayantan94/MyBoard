@@ -24,7 +24,7 @@ const VARIANTS = {
   primary: "bg-fill-inverse text-content-inverse",
   secondary: "bg-fill text-content-primary ring-1 ring-line hover:bg-fill-subtle",
   ghost: "bg-transparent text-content-secondary hover:bg-fill-strong hover:text-content-primary",
-  danger: "bg-transparent text-red-600 hover:bg-red-50",
+  danger: "bg-transparent text-danger hover:bg-danger-subtle",
 };
 export type ButtonVariant = keyof typeof VARIANTS;
 
@@ -51,7 +51,7 @@ export function Button({
 const field = cn(
   "w-full rounded-lg bg-surface px-3 py-2.5 text-sm text-content-primary ring-1 ring-line outline-none",
   "placeholder:text-content-muted focus-visible:ring-2 focus-visible:ring-content-primary",
-  "aria-invalid:ring-red-500",
+  "aria-invalid:ring-danger",
 );
 
 export function Input({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) {
@@ -141,14 +141,18 @@ export function Row({
   const body = (
     <>
       {icon && (
-        <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl border border-line",
+        <span className={cn("flex size-10 shrink-0 items-center self-start mt-0.5 justify-center rounded-xl border border-line",
           tone === "accent" ? "bg-fill-accent text-content-accent" : "text-content-secondary")}>{icon}</span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-x-3">
-          <span className="min-w-0 truncate font-[450]">{title}</span>
-          {meta && <span className="flex shrink-0 items-center gap-1.5 font-[450] text-content-muted">{meta}</span>}
-        </span>
+        {wrap ? (
+          <span className="break-words font-[450]">{title}{meta && <span className="ml-2 text-content-muted">{meta}</span>}</span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-x-3">
+            <span className="min-w-0 truncate font-[450]">{title}</span>
+            {meta && <span className="flex shrink-0 items-center font-[450] text-content-muted">{meta}</span>}
+          </span>
+        )}
         {description && <span className={cn(wrap ? "break-words" : "truncate", tone === "accent" ? "text-content-accent" : "text-content-secondary")}>{description}</span>}
       </span>
     </>
@@ -165,7 +169,7 @@ export function Row({
 }
 
 export function Dot() {
-  return <span aria-hidden="true" className="text-content-extra-muted">·</span>;
+  return <span aria-hidden="true" className="mx-1.5 text-content-muted">·</span>;
 }
 
 export function Empty({ text, action }: { text: string; action?: ReactNode }) {
@@ -178,7 +182,7 @@ export function Empty({ text, action }: { text: string; action?: ReactNode }) {
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
-  return children ? <p role="alert" className="type-body-sm text-red-600">{children}</p> : null;
+  return children ? <p role="alert" className="type-body-sm text-danger">{children}</p> : null;
 }
 
 /** Loading placeholder shaped like the rows it replaces. No animation. */
