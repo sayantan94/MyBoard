@@ -32,6 +32,18 @@
 @utility container-7xl { @apply mx-auto w-full max-w-7xl px-5; }
 @utility container-3xl { @apply mx-auto w-full max-w-3xl px-5; }
 
+::selection { background-color: color-mix(in srgb, var(--color-content-extra-muted) 50%, transparent); }
+
+/* Inline code, as on the reference site. */
+:where(code):not(:where(pre code)) {
+  background-color: var(--color-fill-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  padding: 0.1em 0.35em;
+  border-radius: 0.25rem;
+  outline: 1px solid var(--color-line);
+}
+
 @layer base {
   html { @apply bg-page font-sans text-content-primary antialiased; }
   body { @apply type-body-md; }
@@ -46,13 +58,12 @@
 @utility prose-lite {
   @apply break-words;
   & > * + * { @apply mt-3; }
-  & h1, & h2, & h3, & h4 { @apply mt-5 text-sm font-medium first:mt-0; }
+  & h1, & h2, & h3, & h4 { @apply mt-6 font-[450] text-content-primary first:mt-0; }
   & ul { @apply list-disc pl-5; }
   & ol { @apply list-decimal pl-5; }
   & li + li { @apply mt-1; }
   & a { @apply text-content-accent; }
-  & code { @apply type-code rounded bg-fill-strong px-1 py-0.5; }
-  & pre { @apply overflow-x-auto rounded-lg bg-fill-subtle p-3 ring-1 ring-line; }
+  & pre { @apply overflow-x-auto rounded bg-surface-subtle p-3 type-code; }
   & pre code { @apply bg-transparent p-0; }
   & table { @apply block w-full overflow-x-auto tabular-nums; border-collapse: collapse; }
   & th, & td { @apply border-b border-line px-3 py-1.5 text-left align-top; }

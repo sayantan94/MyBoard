@@ -27,6 +27,15 @@ function useHash() {
   return h;
 }
 
+function Logo() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <rect x="2.5" y="2.5" width="4" height="11" rx="1" />
+      <rect x="9.5" y="2.5" width="4" height="6" rx="1" />
+    </svg>
+  );
+}
+
 export function App() {
   const [page, arg] = useHash().split("/");
   const [items] = usePoll<Item[]>("/items", 10000);
@@ -36,37 +45,39 @@ export function App() {
   const current = page === "item" ? "board" : page;
   return (
     <div className="flex h-dvh flex-col">
-      <nav aria-label="Main" className="border-b border-line bg-page pt-[env(safe-area-inset-top)]">
-        <div className="container-7xl flex h-14 items-center gap-1 overflow-x-auto">
-          <a href="#/today" className="mr-4 font-mono text-sm font-medium">MyBoard</a>
-          {NAV.map(([k, label]) => (
-            <a
-              key={k}
-              href={`#/${k}`}
-              aria-current={current === k ? "page" : undefined}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm whitespace-nowrap",
-                current === k ? "bg-fill-strong text-content-primary" : "text-content-secondary hover:bg-fill-subtle hover:text-content-primary",
-              )}
-            >
-              {label}
-              {k === "actions" && waiting > 0 && (
-                <span className="rounded-md bg-fill-accent px-1.5 type-body-sm text-content-accent tabular-nums">{waiting}</span>
-              )}
-            </a>
-          ))}
+      <header className="shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <div className="container-7xl flex h-12 items-center gap-6">
+          <a href="#/today" className="inline-flex shrink-0 items-center gap-2 font-[450]"><Logo />MyBoard</a>
+          <nav aria-label="Main" className="-mx-2 flex min-w-0 items-center overflow-x-auto">
+            {NAV.map(([k, label]) => (
+              <a
+                key={k}
+                href={`#/${k}`}
+                aria-current={current === k ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 font-[450]",
+                  current === k ? "text-content-primary" : "text-content-secondary hover:text-content-primary",
+                )}
+              >
+                {label}
+                {k === "actions" && waiting > 0 && (
+                  <span className="text-content-accent tabular-nums" aria-label={`${waiting} waiting`}>{waiting}</span>
+                )}
+              </a>
+            ))}
+          </nav>
         </div>
-      </nav>
+      </header>
       {setup && !setup.ready && page !== "settings" && (
-        <div role="status" className="border-b border-line bg-fill-accent">
-          <div className="container-7xl flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
-            <span className="font-medium text-content-accent">Finish setup to start the agents</span>
-            <span className="min-w-0 truncate text-content-secondary">{todo[0]?.label}{todo.length > 1 && ` and ${todo.length - 1} more`}</span>
-            <a href="#/settings" className="ml-auto font-medium text-content-accent">Open settings</a>
-          </div>
+        <div className="container-3xl mt-4">
+          <a href="#/settings" role="status" className="flex items-center gap-3 rounded-lg bg-fill-accent px-3 py-2.5 text-content-accent">
+            <span className="font-[450]">Finish setup to start the agents</span>
+            <span className="min-w-0 truncate opacity-80">{todo[0]?.label}{todo.length > 1 && ` and ${todo.length - 1} more`}</span>
+            <span className="ml-auto shrink-0 font-[450]">Settings</span>
+          </a>
         </div>
       )}
-      <main className={cn("min-h-0 flex-1", page === "sessions" ? "flex" : "overflow-y-auto pb-16")}>
+      <main className={cn("min-h-0 flex-1", page === "sessions" ? "flex" : "overflow-y-auto pb-24")}>
         {page === "today" && <Today />}
         {page === "board" && <Board />}
         {page === "actions" && <Actions />}

@@ -1,17 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { api, usePoll, type Item } from "./api";
-import { Card } from "./Board";
-import { Button, Checkbox, Markdown, Empty, ErrorText, PageHeader, Panel, Skeleton, Tag } from "./ui";
+import { ItemRow } from "./Board";
+import { Button, Checkbox, Dot, Empty, ErrorText, Icon, Markdown, PageHeader, Row, Section, SkeletonRows } from "./ui";
 
-type Row = Record<string, any>;
+type Rec = Record<string, any>;
 type Day = {
-  headline?: string; must_do?: Row[]; needs_you?: Row[]; waiting_on?: Row[]; plan?: Row[];
+  headline?: string; must_do?: Rec[]; needs_you?: Rec[]; waiting_on?: Rec[]; plan?: Rec[];
   notes?: string; sources?: Record<string, string>; written_at?: string;
 };
 
-function Link({ href, children }: { href?: string; children: ReactNode }) {
-  return href ? <a className="hover:text-content-accent" href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
-}
+const SOURCE_ICON: Record<string, string> = { github: "github", mail: "mail", email: "mail", chat: "chat", slack: "chat", board: "spec", calendar: "calendar" };
 
 function greeting() {
   const h = new Date().getHours();
@@ -29,7 +27,7 @@ export function Today() {
     setErr("");
     try {
       await api("/agents/assistant/run", "POST");
-      setStatus("The Assistant is writing your day. It shows here when done.");
+      setStatus("The Assistant is writing your day. It appears here in a few minutes.");
     } catch (e: any) {
       setErr(e.message);
     }
@@ -40,102 +38,81 @@ export function Today() {
     await api("/today", "PUT", { ...day, must_do });
     reload();
   };
-  const doneCount = day?.must_do?.filter((m) => m.done).length ?? 0;
+  const sources = Object.entries(day?.sources ?? {});
+  const unread = sources.filter(([, v]) => !/^read/i.test(v));
+  const date = data?.date ? new Date(`${data.date}T12:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) : "";
+
   return (
-    <div className="container-7xl">
+    <div className="container-3xl">
       <PageHeader
         title={greeting()}
-        sub={data ? <span className="tabular-nums">{data.date}{day?.written_at && ` · brief written at ${day.written_at}`}</span> : " "}
+        sub={<span>{date}{day?.written_at && <> <Dot /> brief written at <span className="tabular-nums">{day.written_at}</span></>}</span>}
         aside={<Button onClick={refresh}>Refresh my day</Button>}
       />
-      {(status || err) && <div className="-mt-3 mb-4">{status && <p role="status" className="text-content-secondary">{status}</p>}<ErrorText>{err}</ErrorText></div>}
-      {!data && <Skeleton className="h-28" />}
-      {day?.headline && <p className="type-h2 mb-8 max-w-3xl">{day.headline}</p>}
+      {(status || err) && <div className="-mt-6 mb-8">{status && <p role="status" className="text-content-secondary">{status}</p>}<ErrorText>{err}</ErrorText></div>}
+      {!data && <SkeletonRows />}
+
+      {day?.headline && <p className="type-h2 mb-12 max-w-prose text-pretty">{day.headline}</p>}
       {data && !day && (
-        <div className="mb-6">
-          <Empty text="No brief yet today. The Assistant reads the board, GitHub and your connectors, then writes it here."
+        <Section label="Your day">
+          <Empty text="No brief yet today. The Assistant reads your board, GitHub, mail and calendar, then writes it here."
             action={<Button variant="primary" onClick={refresh}>Write my day</Button>} />
-        </div>
+        </Section>
       )}
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div className="flex flex-col gap-4">
-          {!!day?.must_do?.length && (
-            <Panel title="Must do" aside={<span className="type-body-sm text-content-secondary tabular-nums">{doneCount} of {day.must_do.length}</span>}>
-              {day.must_do.map((m, n) => (
-                <Checkbox key={n} checked={!!m.done} onChange={(v) => toggle(n, v)}>
-                  <Link href={m.link}>{m.title}</Link>
-                  {m.why && <span className="block type-body-sm text-content-secondary">{m.why}</span>}
-                </Checkbox>
-              ))}
-            </Panel>
-          )}
-          <Panel title="On the board" aside={<span className="type-body-sm text-content-secondary tabular-nums">{mine.length} need you</span>}>
-            {mine.length === 0 ? (
-              <p className="text-content-secondary">Nothing on the board waits for you. <a className="text-content-accent" href="#/board">Add work</a></p>
-            ) : (
-              <div className="flex flex-col gap-2">{mine.map((i) => <Card key={i.id} i={i} />)}</div>
-            )}
-          </Panel>
-        </div>
-        <div className="flex flex-col gap-4">
-          {!!day?.needs_you?.length && (
-            <Panel title="Needs you">
-              <ul className="divide-y divide-line">
-                {day.needs_you.map((r, n) => (
-                  <li key={n} className="py-2.5 first:pt-0 last:pb-0">
-                    <div className="flex items-center gap-2">
-                      {r.source && <Tag>{r.source}</Tag>}
-                      <span className="font-medium">{r.who}</span>
-                    </div>
-                    <p className="mt-1"><Link href={r.link}>{r.what}</Link></p>
-                    {r.next && <p className="type-body-sm text-content-secondary">Next: {r.next}</p>}
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          )}
-          {!!day?.waiting_on?.length && (
-            <Panel title="Waiting on others">
-              <ul className="divide-y divide-line">
-                {day.waiting_on.map((r, n) => (
-                  <li key={n} className="flex gap-2 py-2.5 first:pt-0 last:pb-0">
-                    <span className="font-medium">{r.who}</span>
-                    <span className="min-w-0 flex-1"><Link href={r.link}>{r.what}</Link></span>
-                    <span className="type-body-sm text-content-secondary tabular-nums">{r.since}</span>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          )}
-          {day?.notes && <Panel title="Worth knowing"><Markdown text={day.notes} /></Panel>}
-        </div>
-        <div className="flex flex-col gap-4">
-          {!!day?.plan?.length && (
-            <Panel title="Plan">
-              <ol className="flex flex-col gap-2">
-                {day.plan.map((p, n) => (
-                  <li key={n} className="flex gap-3">
-                    <span className="w-12 shrink-0 type-code leading-5 text-content-secondary tabular-nums">{p.time}</span>
-                    <span>{p.title}</span>
-                  </li>
-                ))}
-              </ol>
-            </Panel>
-          )}
-          {day?.sources && (
-            <Panel title="Sources">
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                {Object.entries(day.sources).map(([k, v]) => (
-                  <div key={k} className="contents">
-                    <dt className="text-content-secondary">{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Panel>
-          )}
-        </div>
-      </div>
+
+      {!!day?.must_do?.length && (
+        <Section label="Must do" count={day.must_do.length}>
+          {day.must_do.map((m, n) => (
+            <Checkbox key={n} checked={!!m.done} onChange={(v) => toggle(n, v)}>
+              <span className="block font-[450]">{m.link ? <a href={m.link} target="_blank" rel="noreferrer" className="hover:underline">{m.title}</a> : m.title}</span>
+              {m.why && <span className="block text-content-secondary">{m.why}</span>}
+            </Checkbox>
+          ))}
+        </Section>
+      )}
+
+      <Section label="On the board" count={mine.length}>
+        {items && mine.length === 0 && (
+          <Empty text="Nothing on the board waits for you." action={<a className="font-[450] text-content-accent" href="#/board">Add work</a>} />
+        )}
+        {mine.map((i) => <ItemRow key={i.id} i={i} />)}
+      </Section>
+
+      {!!day?.needs_you?.length && (
+        <Section label="Needs you" count={day.needs_you.length}>
+          {day.needs_you.map((r, n) => (
+            <Row key={n} href={r.link || undefined} icon={<Icon name={SOURCE_ICON[r.source] ?? "chat"} />}
+              title={r.what} meta={<>{r.who}{r.source && <><Dot />{r.source}</>}</>}
+              description={r.next ? `Next: ${r.next}` : undefined} />
+          ))}
+        </Section>
+      )}
+
+      {!!day?.plan?.length && (
+        <Section label="Plan">
+          {day.plan.map((p, n) => (
+            <Row key={n} icon={<span className="font-mono text-xs tabular-nums">{p.time}</span>} title={p.title} />
+          ))}
+        </Section>
+      )}
+
+      {!!day?.waiting_on?.length && (
+        <Section label="Waiting on others" count={day.waiting_on.length}>
+          {day.waiting_on.map((r, n) => (
+            <Row key={n} href={r.link || undefined} icon={<Icon name="wait" />} title={r.what}
+              meta={<>{r.who}{r.since && <><Dot /><span className="tabular-nums">{r.since}</span></>}</>} />
+          ))}
+        </Section>
+      )}
+
+      {day?.notes && <Section label="Worth knowing"><Markdown text={day.notes} className="max-w-prose" /></Section>}
+
+      {sources.length > 0 && (
+        <p className="type-body-sm text-content-secondary">
+          Read {sources.filter(([, v]) => /^read/i.test(v)).map(([k]) => k).join(", ") || "nothing"}.
+          {unread.length > 0 && <> Not read: {unread.map(([k, v]) => `${k} (${v})`).join(", ")}. <a className="text-content-accent" href="#/settings">Connect in Settings</a></>}
+        </p>
+      )}
     </div>
   );
 }
