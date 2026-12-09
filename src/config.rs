@@ -6,15 +6,9 @@ use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
-    /// The git repo the fleet works on. Planner and Refiner read it; the Worker builds in worktrees of it.
-    pub repo: String,
-    /// The branch PRs target.
-    pub base: String,
-    /// Command the Worker runs before it opens a PR, e.g. `cargo test`, `npm test`, `pytest`.
-    pub test: String,
-    /// Optional build or lint command run before the tests.
+    /// Folders MyBoard scans for git repos. Every repo under them is a project you can file work against.
     #[serde(default)]
-    pub build: String,
+    pub roots: Vec<String>,
     /// Arguments for every `claude -p` agent run.
     pub claude_args: Vec<String>,
     /// An agent run is stopped after this many minutes.
@@ -23,21 +17,22 @@ pub struct Config {
     #[serde(default)]
     pub assistant_notes: String,
     pub port: u16,
+    /// The single repo of older configs. Only read, to seed `roots` and the project of older items.
+    #[serde(default, skip_serializing)]
+    pub repo: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
-            repo: "".into(),
-            base: "main".into(),
-            test: "".into(),
-            build: "".into(),
+            roots: vec![],
             claude_args: vec!["--permission-mode".into(), "bypassPermissions".into()],
             timeout_min: 60,
             assistant_notes: "Read my Gmail, Google Calendar and Slack through the connectors you have, and my GitHub \
                               notifications and PRs with gh. Only read, never send or change anything."
                 .into(),
             port: 7788,
+            repo: "".into(),
         }
     }
 }
@@ -61,14 +56,27 @@ impl Config {
         if !path.exists() {
             std::fs::create_dir_all(home())?;
             std::fs::write(&path, toml::to_string_pretty(&Config::default())?)?;
-            eprintln!("wrote {} — set repo and test there", path.display());
+            eprintln!("wrote {}: add the folders to scan on the Settings page", path.display());
         }
         let s = std::fs::read_to_string(&path)?;
-        toml::from_str(&s).with_context(|| format!("reading {}", path.display()))
+        let mut c: Config = toml::from_str(&s).with_context(|| format!("reading {}", path.display()))?;
+        // An older config named one repo: scan the folder it is in.
+        if c.roots.is_empty() && !c.repo.trim().is_empty() {
+            if let Some(parent) = expand(c.repo.trim()).parent() {
+                c.roots.push(tilde(parent));
+            }
+        }
+        Ok(c)
     }
+}
 
-    pub fn repo_path(&self) -> PathBuf {
-        expand(&self.repo)
+/// `~/x` for a path under the home folder, so paths read well and survive a renamed user.
+pub fn tilde(p: &std::path::Path) -> String {
+    let h = std::env::var("HOME").unwrap_or_default();
+    let s = p.display().to_string();
+    match s.strip_prefix(&h) {
+        Some(rest) if !h.is_empty() => format!("~{rest}"),
+        _ => s,
     }
 }
 
@@ -89,8 +97,17 @@ fn run(dir: &std::path::Path, cmd: &str, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// What a repo looks like: its default branch and the test command its files suggest.
-pub fn detect(repo: &std::path::Path) -> serde_json::Value {
+/// A git repo found under a root, with what its files suggest.
+pub struct Found {
+    pub path: String,
+    pub name: String,
+    pub base: String,
+    pub test: String,
+    pub remote: String,
+}
+
+/// The default branch and the test command a repo's files suggest.
+pub fn detect(repo: &std::path::Path) -> (String, String) {
     let base = run(repo, "git", &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
         .map(|b| b.trim_start_matches("origin/").to_string())
         .or_else(|| run(repo, "git", &["branch", "--show-current"]))
@@ -115,56 +132,62 @@ pub fn detect(repo: &std::path::Path) -> serde_json::Value {
     } else {
         ""
     };
-    serde_json::json!({"base": base, "test": test})
+    (base, test.into())
 }
 
-/// Git repos up to three levels under the usual code folders, newest first, for the project picker.
-pub fn find_repos() -> Vec<String> {
-    let h = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    let mut found: Vec<(std::time::SystemTime, String)> = vec![];
-    for root in ["code", "Code", "src", "dev", "Developer", "projects", "Projects", "repos", "work", "github", "Documents", "Downloads", "Desktop"] {
-        let mut stack = vec![(h.join(root), 0)];
+/// `owner/name` of a GitHub origin, or empty.
+fn github(repo: &std::path::Path) -> String {
+    let url = run(repo, "git", &["remote", "get-url", "origin"]).unwrap_or_default();
+    match url.split_once("github.com") {
+        Some((_, rest)) => rest.trim_start_matches([':', '/']).trim_end_matches(".git").to_string(),
+        None => String::new(),
+    }
+}
+
+/// Folders a scan never enters: dependencies, build output and system folders.
+const SKIP: &[&str] = &["node_modules", "target", "vendor", "dist", "build", "venv", "Library", "Applications", "Pictures", "Movies", "Music"];
+
+/// Every git repo under the roots, at most five levels down. A repo's own subfolders are not searched.
+pub fn scan(roots: &[String]) -> Vec<Found> {
+    let mut found = vec![];
+    for root in roots {
+        let mut stack = vec![(expand(root.trim()), 0)];
         while let Some((dir, depth)) = stack.pop() {
+            if is_git_repo(&dir) {
+                let (base, test) = detect(&dir);
+                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                found.push(Found { path: tilde(&dir), name, base, test, remote: github(&dir) });
+                continue;
+            }
+            if depth >= 5 {
+                continue;
+            }
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             for e in rd.flatten() {
-                let p = e.path();
-                if !p.is_dir() || e.file_name().to_string_lossy().starts_with('.') {
-                    continue;
-                }
-                if is_git_repo(&p) {
-                    let t = std::fs::metadata(p.join(".git")).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                    found.push((t, p.display().to_string().replacen(&h.display().to_string(), "~", 1)));
-                } else if depth < 2 {
-                    stack.push((p, depth + 1));
+                let n = e.file_name().to_string_lossy().into_owned();
+                if e.file_type().is_ok_and(|t| t.is_dir()) && !n.starts_with('.') && !SKIP.contains(&n.as_str()) {
+                    stack.push((e.path(), depth + 1));
                 }
             }
         }
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.into_iter().map(|f| f.1).take(40).collect()
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found.dedup_by(|a, b| a.path == b.path);
+    found
 }
 
 /// The setup checklist. Each check says what is wrong and how to fix it.
-pub fn checks(cfg: &Config) -> Vec<serde_json::Value> {
-    let repo = cfg.repo_path();
+pub fn checks(cfg: &Config, projects: usize) -> Vec<serde_json::Value> {
     let mut v = vec![];
     let mut add = |id: &str, ok: bool, label: &str, fix: String| {
         v.push(serde_json::json!({"id": id, "ok": ok, "label": label, "fix": if ok { String::new() } else { fix }}));
     };
-    let git = is_git_repo(&repo);
-    add("repo", git, "Project is picked", if cfg.repo.trim().is_empty() { "Pick your project below.".into() } else { format!("{} is not a git repo. Pick your project below.", repo.display()) });
-    // The remote and branch checks only mean something once a repo is picked.
-    if git {
-        let origin = run(&repo, "git", &["remote", "get-url", "origin"]);
-        add("origin", origin.as_deref().is_some_and(|o| o.contains("github.com")), "Project has a GitHub remote",
-            match &origin { Some(o) => format!("origin is {o}. The Worker opens PRs on GitHub, so origin must be a GitHub repo."),
-                            None => "Add one in the project folder: gh repo create --source . --private --push".into() });
-        let base_ok = run(&repo, "git", &["rev-parse", "--verify", "--quiet", &cfg.base]).is_some();
-        add("base", base_ok, "Base branch exists", format!("No branch {} in the repo.", cfg.base));
-    }
-    add("test", !cfg.test.trim().is_empty(), "Test command is set",
-        "The Worker runs it before every PR. Set it below, e.g. npm test.".into());
-    let gh = run(&repo.is_dir().then_some(repo.clone()).unwrap_or_else(home), "gh", &["auth", "status"]).is_some();
+    let bad: Vec<&String> = cfg.roots.iter().filter(|r| !expand(r.trim()).is_dir()).collect();
+    add("roots", !cfg.roots.is_empty() && bad.is_empty(), "Folders to scan are set",
+        if cfg.roots.is_empty() { "Add the folders your code lives in below, such as ~/code.".into() }
+        else { format!("Not a folder: {}", bad.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")) });
+    add("projects", projects > 0, "Projects are found", "No git repo under those folders yet. Add another folder or scan again.".into());
+    let gh = run(&home(), "gh", &["auth", "status"]).is_some();
     add("gh", gh, "GitHub CLI is signed in", "Run in a terminal: gh auth login".into());
     let claude = which("claude");
     add("claude", claude, "Claude Code is installed", "Install it: npm install -g @anthropic-ai/claude-code".into());

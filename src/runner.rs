@@ -2,7 +2,7 @@
 //! free slot and run `claude -p` on it; the Assistant runs on its own; the Reconciler is plain code that asks `gh`.
 
 use crate::config::{self, Config};
-use crate::db::{self, Item, Patch};
+use crate::db::{self, Item, Patch, Project};
 use crate::AppState;
 use anyhow::{Result, bail};
 use serde_json::json;
@@ -31,7 +31,14 @@ pub struct Running {
 }
 
 pub async fn scheduler(st: Arc<AppState>) {
+    let mut scanned = 0;
     loop {
+        // Find new and moved repos every ten minutes; Settings can ask for a scan at once.
+        if db::now() - scanned > 600_000 {
+            scanned = db::now();
+            let st2 = st.clone();
+            let _ = tokio::task::spawn_blocking(move || scan(&st2)).await;
+        }
         if let Err(e) = tick(&st).await {
             eprintln!("scheduler: {e:#}");
         }
@@ -42,16 +49,20 @@ pub async fn scheduler(st: Arc<AppState>) {
     }
 }
 
+/// Scans the configured folders for git repos and records them as projects.
+pub fn scan(st: &Arc<AppState>) -> Result<()> {
+    let found = config::scan(&Config::load()?.roots);
+    st.db.lock().unwrap().sync_projects(&found)
+}
+
 async fn tick(st: &Arc<AppState>) -> Result<()> {
     let agents = st.db.lock().unwrap().agents()?;
     let forced: Vec<String> = std::mem::take(&mut *st.forced.lock().unwrap());
-    // Roles that work in the repo wait until it is set up; Settings shows what is missing.
-    let repo_ok = Config::load().is_ok_and(|c| config::is_git_repo(&c.repo_path()));
     for a in agents {
         let role = a["role"].as_str().unwrap_or_default().to_string();
         let due = a["enabled"].as_bool() == Some(true)
             && db::now() - a["last_start"].as_i64().unwrap_or(0) >= a["every_min"].as_i64().unwrap_or(15) * 60_000;
-        if (!due && !forced.contains(&role)) || (!repo_ok && matches!(role.as_str(), "planner" | "refiner" | "worker")) {
+        if !due && !forced.contains(&role) {
             continue;
         }
         st.db.lock().unwrap().touch_agent(&role, db::now())?;
@@ -91,28 +102,41 @@ async fn start(st: &Arc<AppState>, role: &str, slot: &str, item: Option<Item>) {
         Err(e) => Err(e),
     };
     if let Err(e) = result {
-        let why = format!("Could not start: {e:#}\nFix it on the Settings page, then use Run now.\n");
+        let why = format!("Could not start: {e:#}\nFix it on the Settings page, then answer the item to retry.\n");
         let _ = std::fs::create_dir_all(config::home().join("runs"));
         let _ = std::fs::write(config::home().join("runs").join(format!("{run}.log")), &why);
-        let db = st.db.lock().unwrap();
+        let mut db = st.db.lock().unwrap();
         let _ = db.end_run(run, "failed");
         if let Some(id) = item_id {
             let _ = db.event(id, "run", slot, &format!("run #{run} could not start: {e:#}"));
             let _ = db.release(id, slot, "run could not start");
+            // Park it, so it is not claimed again every tick until the cause is fixed.
+            let q = format!("The {role} could not start: {e:#}. Fix it on the Settings page, then answer to retry.");
+            let _ = db.patch(id, &Patch { question: Some(q), ..Default::default() }, slot);
         }
     }
 }
 
-async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: Option<&Item>, run: i64) -> Result<()> {
-    let cwd = match (role, item) {
-        ("worker", Some(i)) => worktree(cfg, i.id).await?,
-        ("assistant", _) => config::home(),
-        _ => cfg.repo_path(),
-    };
-    if !cwd.is_dir() {
-        bail!("{} is not a folder. Pick your project on the Settings page.", cwd.display());
+/// The project an item is for, checked to still be a git repo.
+fn project_of(st: &Arc<AppState>, i: &Item) -> Result<Project> {
+    if i.project.is_empty() {
+        bail!("MB-{} has no project. Drop it and add it again with a project", i.id);
     }
-    let prompt = prompt(st, cfg, role, item)?;
+    let p = st.db.lock().unwrap().project(&i.project)?;
+    if !config::is_git_repo(&config::expand(&p.path)) {
+        bail!("{} is not a git repo any more", p.path);
+    }
+    Ok(p)
+}
+
+async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: Option<&Item>, run: i64) -> Result<()> {
+    let project = item.map(|i| project_of(st, i)).transpose()?;
+    let cwd = match (role, item, &project) {
+        ("worker", Some(i), Some(p)) => worktree(p, i.id).await?,
+        (_, _, Some(p)) => config::expand(&p.path),
+        _ => config::home(),
+    };
+    let prompt = prompt(st, cfg, role, item, project.as_ref())?;
     let logs = config::home().join("runs");
     std::fs::create_dir_all(&logs)?;
     let log = std::fs::File::create(logs.join(format!("{run}.log")))?;
@@ -172,28 +196,28 @@ async fn launch(st: &Arc<AppState>, cfg: &Config, role: &str, slot: &str, item: 
 }
 
 /// The Worker's own checkout for an item: branch `myboard/MB-<n>` in `~/.myboard/worktrees/MB-<n>`.
-async fn worktree(cfg: &Config, id: i64) -> Result<PathBuf> {
+async fn worktree(p: &Project, id: i64) -> Result<PathBuf> {
     let dir = config::home().join("worktrees").join(format!("MB-{id}"));
     if dir.is_dir() {
         return Ok(dir);
     }
-    let repo = cfg.repo_path();
+    let repo = config::expand(&p.path);
     let git = |args: Vec<String>| {
         let repo = repo.clone();
         async move { Command::new("git").arg("-C").arg(&repo).args(&args).output().await }
     };
-    let _ = git(vec!["fetch".into(), "origin".into(), cfg.base.clone()]).await;
+    let _ = git(vec!["fetch".into(), "origin".into(), p.base.clone()]).await;
     let branch = format!("myboard/MB-{id}");
     let d = dir.display().to_string();
     let has_branch = git(vec!["rev-parse".into(), "--verify".into(), "--quiet".into(), branch.clone()]).await?.status.success();
-    let start = if git(vec!["rev-parse".into(), "--verify".into(), "--quiet".into(), format!("origin/{}", cfg.base)])
+    let start = if git(vec!["rev-parse".into(), "--verify".into(), "--quiet".into(), format!("origin/{}", p.base)])
         .await?
         .status
         .success()
     {
-        format!("origin/{}", cfg.base)
+        format!("origin/{}", p.base)
     } else {
-        cfg.base.clone()
+        p.base.clone()
     };
     let args = if has_branch {
         vec!["worktree".into(), "add".into(), d, branch]
@@ -207,7 +231,7 @@ async fn worktree(cfg: &Config, id: i64) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn prompt(st: &Arc<AppState>, cfg: &Config, role: &str, item: Option<&Item>) -> Result<String> {
+fn prompt(st: &Arc<AppState>, cfg: &Config, role: &str, item: Option<&Item>, project: Option<&Project>) -> Result<String> {
     let template = match role {
         "planner" => include_str!("../prompts/planner.md"),
         "refiner" => include_str!("../prompts/refiner.md"),
@@ -215,12 +239,18 @@ fn prompt(st: &Arc<AppState>, cfg: &Config, role: &str, item: Option<&Item>) -> 
         _ => include_str!("../prompts/assistant.md"),
     };
     let db = st.db.lock().unwrap();
-    let mut ctx = json!({
-        "repo": cfg.repo_path(), "base": cfg.base, "test": cfg.test, "build": cfg.build,
-        "today": crate::today_date(),
-    });
+    let mut ctx = json!({"today": crate::today_date()});
+    if let Some(p) = project {
+        ctx["repo"] = json!(config::expand(&p.path));
+        ctx["github"] = json!(p.remote);
+        ctx["base"] = json!(p.base);
+        ctx["test"] = json!(p.test);
+        ctx["build"] = json!(p.build);
+    }
     if role == "assistant" {
         ctx["notes"] = json!(cfg.assistant_notes);
+        ctx["projects"] = json!(db.projects()?.iter().filter(|p| !p.missing)
+            .map(|p| json!({"path": p.path, "github": p.remote})).collect::<Vec<_>>());
     }
     if let Some(i) = item {
         ctx["item"] = json!(i);
@@ -241,7 +271,7 @@ fn prompt(st: &Arc<AppState>, cfg: &Config, role: &str, item: Option<&Item>) -> 
 }
 
 fn summary(i: &Item) -> serde_json::Value {
-    json!({"id": i.id, "kind": i.kind, "stage": i.stage, "title": i.title, "blocked_by": i.blocked_by, "pr_url": i.pr_url})
+    json!({"id": i.id, "kind": i.kind, "stage": i.stage, "title": i.title, "project": i.project, "blocked_by": i.blocked_by, "pr_url": i.pr_url})
 }
 
 /// Moves PR items by their GitHub state, closes finished epics and removes worktrees of finished stories.
@@ -263,7 +293,7 @@ fn reconcile(st: &Arc<AppState>) -> Result<()> {
         };
         st.db.lock().unwrap().patch(i.id, &Patch { stage: Some(to.into()), ..Default::default() }, "reconciler")?;
         if to != "changes" {
-            remove_worktree(&Config::load()?, i.id);
+            remove_worktree(&i.project, i.id);
         }
     }
     let db = st.db.lock().unwrap();
@@ -280,12 +310,12 @@ fn reconcile(st: &Arc<AppState>) -> Result<()> {
     Ok(())
 }
 
-fn remove_worktree(cfg: &Config, id: i64) {
+fn remove_worktree(project: &str, id: i64) {
     let dir = config::home().join("worktrees").join(format!("MB-{id}"));
     if dir.is_dir() {
         let _ = std::process::Command::new("git")
             .arg("-C")
-            .arg(cfg.repo_path())
+            .arg(config::expand(project))
             .args(["worktree", "remove", "--force"])
             .arg(&dir)
             .output();

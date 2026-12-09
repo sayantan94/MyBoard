@@ -30,13 +30,13 @@ cargo install --path .        # puts `myboard` on your PATH
 myboard serve                   # http://127.0.0.1:7788
 ```
 
-The first run writes `~/.myboard/myboard.toml`. Point it at your project:
+The first run writes `~/.myboard/myboard.toml`. On the Settings page, add the folders your code lives in. MyBoard
+finds every git repo under them (and looks again every ten minutes); each one is a project, with the base branch and
+test command its files suggest, which you can edit there. When you add a request you pick its project, and every
+agent run works in that repo.
 
 ```toml
-repo = "~/code/myproject"     # the git repo the fleet works on, with a GitHub origin
-base = "main"                 # the branch PRs target
-test = "cargo test"           # any language: npm test, pytest, go test ./...
-build = ""                    # optional, runs before the tests
+roots = ["~/code", "~/work"]  # folders scanned for git repos
 claude_args = ["--permission-mode", "bypassPermissions"]
 timeout_min = 60
 assistant_notes = "Read my Gmail, Calendar and Slack through your connectors, and gh. Only read."
@@ -46,7 +46,7 @@ port = 7788
 Then turn on the roles on the Agents page. They start off, except the Reconciler.
 
 `bypassPermissions` lets agents run any command without asking, which the Worker needs for tests and git. Agents only
-ever work in your repo (Planner, Refiner) or their own worktree under `~/.myboard/worktrees` (Worker). Change
+ever work in the item's repo (Planner, Refiner) or their own worktree under `~/.myboard/worktrees` (Worker). Change
 `claude_args` to tighten it, e.g. `["--allowedTools", "Bash(git:*),Bash(gh:*),Read,Edit,Write"]`.
 
 ## How it works

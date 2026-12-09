@@ -32,7 +32,7 @@ function AgentRow({ a, running, blocked, reload }: { a: Agent; running: number; 
         title={cap(a.role)}
         meta={<>{running > 0 ? <span className="text-content-primary">{running} running</span> : schedule}
           {!SINGLE.includes(a.role) && <><Dot />{a.slots} {a.slots === 1 ? "slot" : "slots"}</>}</>}
-        description={blocked ? "Waits for a project in Settings" : ABOUT[a.role]}
+        description={blocked ? "Waits for projects: add a folder in Settings" : ABOUT[a.role]}
         aside={<>
           <Switch checked={a.enabled} onChange={(v) => save({ enabled: v })} label="Auto" />
           <Button variant="ghost" disabled={blocked} onClick={() => call(api(`/agents/${a.role}/run`, "POST"))}>
@@ -68,7 +68,7 @@ function runLine(r: Run, live: boolean) {
 export function Agents() {
   const [data, reload] = usePoll<{ agents: Agent[]; runs: Run[]; running: number[] }>("/agents", 3000);
   const [setup] = useSetup();
-  const repoOk = setup?.checks.find((c) => c.id === "repo")?.ok ?? true;
+  const repoOk = setup?.checks.find((c) => c.id === "projects")?.ok ?? true;
   const [log, setLog] = useState<{ id: number; text: string } | null>(null);
   const showLog = async (id: number) => setLog({ id, text: await api<string>(`/runs/${id}/log`) });
   return (
@@ -77,8 +77,8 @@ export function Agents() {
         title="Agents"
         sub={setup && (
           <span>
-            Working on <code>{setup.config.repo || "no project"}</code> <Dot /> base <code>{setup.config.base}</code>{" "}
-            <Dot /> <a className="text-content-accent" href="#/settings">Change</a>
+            Each run works in the repo of the item it picks up
+            <Dot /><a className="text-content-accent" href="#/settings">Projects</a>
           </span>
         )}
       />

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { api, usePoll, fl, ago, STAGE_LABEL, type Item, type Event } from "./api";
+import { api, usePoll, fl, ago, projectName, STAGE_LABEL, type Item, type Event } from "./api";
+import { useProjects } from "./Settings";
 import {
   Button, Card, ConfirmButton, Dot, Empty, ErrorText, Field, Icon, Input, Markdown, PageHeader, Row, Section,
-  SkeletonRows, Switch, Textarea,
+  Select, SkeletonRows, Switch, Textarea,
 } from "./ui";
 
 export function stageIcon(i: Item) {
@@ -28,7 +29,7 @@ export function nextStep(i: Item) {
   }
 }
 
-export function ItemRow({ i, wrap }: { i: Item; wrap?: boolean }) {
+export function ItemRow({ i, wrap, hideProject }: { i: Item; wrap?: boolean; hideProject?: boolean }) {
   return (
     <Row
       wrap={wrap}
@@ -36,20 +37,23 @@ export function ItemRow({ i, wrap }: { i: Item; wrap?: boolean }) {
       icon={<Icon name={stageIcon(i)} />}
       tone={i.needs_you ? "accent" : undefined}
       title={i.title}
-      meta={<><span className="font-mono text-xs">{fl(i.id)}</span>{i.lease && <><Dot />{i.lease}</>}<Dot /><span className="tabular-nums">{ago(i.updated)}</span></>}
+      meta={<>{!hideProject && i.project && <>{projectName(i.project)}<Dot /></>}<span className="font-mono text-xs">{fl(i.id)}</span>{i.lease && <><Dot />{i.lease}</>}<Dot /><span className="tabular-nums">{ago(i.updated)}</span></>}
       description={nextStep(i)}
     />
   );
 }
 
-function NewIntake({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+function NewIntake({ project: initial, onDone, onCancel }: { project: string; onDone: () => void; onCancel: () => void }) {
+  const [projects] = useProjects();
+  const [project, setProject] = useState(initial || localStorage.getItem("project") || "");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [auto, setAuto] = useState(false);
   const [err, setErr] = useState("");
   const save = async () => {
     try {
-      await api("/items", "POST", { title, body, auto_ok: auto });
+      await api("/items", "POST", { title, body, auto_ok: auto, project });
+      localStorage.setItem("project", project);
       onDone();
     } catch (e: any) {
       setErr(e.message);
@@ -58,6 +62,16 @@ function NewIntake({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
   return (
     <Card className="mb-10">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <Field label="Project">
+          {projects?.length === 0 ? (
+            <span className="text-content-secondary">No projects yet. <a className="text-content-accent" href="#/settings">Add the folder your code lives in</a>.</span>
+          ) : (
+            <Select value={project} onChange={(e) => setProject(e.target.value)} required>
+              <option value="" disabled>Pick a repo</option>
+              {projects?.map((p) => <option key={p.path} value={p.path}>{p.name}  ({p.path})</option>)}
+            </Select>
+          )}
+        </Field>
         <Field label="What do you want built?">
           <Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Fix the failing type check on main" />
         </Field>
@@ -67,7 +81,7 @@ function NewIntake({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
         <Switch checked={auto} onChange={setAuto} label="Approve specs without asking me" />
         <ErrorText>{err}</ErrorText>
         <div className="flex gap-2">
-          <Button type="submit" variant="primary" disabled={!title.trim()}>Create intake</Button>
+          <Button type="submit" variant="primary" disabled={!title.trim() || !project}>Create intake</Button>
           <Button variant="ghost" onClick={onCancel}>Cancel</Button>
         </div>
       </form>
@@ -87,7 +101,10 @@ export function Board() {
   const [adding, setAdding] = useState(false);
   const [items, reload] = usePoll<Item[]>(`/items${showDone ? "?all=true" : ""}`);
   const [q, setQ] = useState("");
-  const shown = (items ?? []).filter((i) => !q || `${fl(i.id)} ${i.title}`.toLowerCase().includes(q.toLowerCase()));
+  const [only, setOnly] = useState(() => localStorage.getItem("boardProject") ?? "");
+  const pick = (p: string) => { setOnly(p); localStorage.setItem("boardProject", p); };
+  const used = [...new Set((items ?? []).map((i) => i.project).filter(Boolean))].sort((a, b) => projectName(a).localeCompare(projectName(b)));
+  const shown = (items ?? []).filter((i) => (!only || i.project === only) && (!q || `${fl(i.id)} ${i.title}`.toLowerCase().includes(q.toLowerCase())));
   const seen = new Set<number>();
   const groups = GROUPS.map(([label, test]) => {
     const rows = shown.filter((i) => !seen.has(i.id) && test(i));
@@ -101,10 +118,16 @@ export function Board() {
         sub="Everything you asked for, ordered by who acts next."
         aside={!adding && <Button variant="primary" onClick={() => setAdding(true)}>New intake</Button>}
       />
-      {adding && <NewIntake onDone={() => { setAdding(false); reload(); }} onCancel={() => setAdding(false)} />}
+      {adding && <NewIntake project={only} onDone={() => { setAdding(false); reload(); }} onCancel={() => setAdding(false)} />}
       {items && items.length > 0 && (
-        <div className="mb-8 flex items-center gap-4">
-          <Input aria-label="Search items" className="max-w-64" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="mb-8 flex flex-wrap items-center gap-3">
+          {used.length > 1 && (
+            <Select aria-label="Project" className="w-52" value={only} onChange={(e) => pick(e.target.value)}>
+              <option value="">All projects</option>
+              {used.map((p) => <option key={p} value={p}>{projectName(p)}</option>)}
+            </Select>
+          )}
+          <Input aria-label="Search items" className="max-w-56" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
           <Switch checked={showDone} onChange={setShowDone} label="Show done" />
         </div>
       )}
@@ -115,7 +138,7 @@ export function Board() {
       )}
       {groups.filter(([, rows]) => rows.length > 0).map(([label, rows]) => (
         <Section key={label} label={label} count={rows.length}>
-          {rows.map((i) => <ItemRow key={i.id} i={i} />)}
+          {rows.map((i) => <ItemRow key={i.id} i={i} hideProject={!!only || used.length < 2} />)}
         </Section>
       ))}
       {items && items.length > 0 && shown.length === 0 && <p className="text-content-secondary">No item matches “{q}”.</p>}
@@ -174,6 +197,7 @@ export function ItemPage({ id }: { id: number }) {
           <span className="flex flex-wrap items-center">
             <Icon name={stageIcon(i)} className={i.needs_you ? "mr-1.5 text-content-accent" : "mr-1.5"} />
             <span className={i.needs_you ? "text-content-accent" : ""}>{STAGE_LABEL[i.stage]}</span>
+            {i.project && <><Dot /><span title={i.project}>{projectName(i.project)}</span></>}
             <Dot /><span className="capitalize">{i.kind}</span>
             {i.lease && <><Dot />{i.lease} is working on it</>}
             {i.auto_ok && <><Dot />specs auto-approved</>}

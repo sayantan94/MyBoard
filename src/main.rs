@@ -80,6 +80,9 @@ enum Cmd {
         kind: String,
         #[arg(long, default_value = "spec")]
         stage: String,
+        /// The project path; a story with --parent takes its parent's
+        #[arg(long, default_value = "")]
+        project: String,
         /// Comma separated ids this item waits on
         #[arg(long)]
         blocked_by: Option<String>,
@@ -138,17 +141,17 @@ fn cli(cmd: Cmd) -> Result<()> {
     let out = match cmd {
         Cmd::Serve => unreachable!(),
         Cmd::List { all } => json!(d.list(all)?.iter().map(|i| json!({
-            "id": i.id, "kind": i.kind, "stage": i.stage, "title": i.title, "parent": i.parent,
+            "id": i.id, "kind": i.kind, "stage": i.stage, "title": i.title, "project": i.project, "parent": i.parent,
             "blocked_by": i.blocked_by, "pr_url": i.pr_url, "question": i.question}))
             .collect::<Vec<_>>()),
         Cmd::Show { id } => {
             let id = db::parse_id(&id)?;
             json!({"item": d.get(id)?, "events": d.events(id)?, "children": d.children(id)?})
         }
-        Cmd::New { title, body, body_file, parent, kind, stage, blocked_by } => {
+        Cmd::New { title, body, body_file, parent, kind, stage, project, blocked_by } => {
             let body = match body_file { Some(f) => read_text(&f)?, None => body };
             let parent = parent.map(|p| db::parse_id(&p)).transpose()?;
-            let item = d.create(&kind, &stage, &title, &body, parent, &actor())?;
+            let item = d.create(&kind, &stage, &title, &body, parent, &project, &actor())?;
             if let Some(b) = blocked_by {
                 d.patch(item.id, &Patch { blocked_by: Some(ids(&b)?), ..Default::default() }, &actor())?;
             }
@@ -232,11 +235,13 @@ struct NewItem {
     body: String,
     #[serde(default)]
     auto_ok: bool,
+    project: String,
 }
 
 async fn new_item(State(st): S, Json(n): Json<NewItem>) -> Api {
     let mut d = st.db.lock().unwrap();
-    let i = d.create("epic", "intake", n.title.trim(), &n.body, None, "you")?;
+    let p = d.project(&n.project).map_err(|_| anyhow!("pick a project for this request"))?;
+    let i = d.create("epic", "intake", n.title.trim(), &n.body, None, &p.path, "you")?;
     let i = d.patch(i.id, &Patch { auto_ok: Some(n.auto_ok), ..Default::default() }, "you")?;
     Ok(Json(json!(i)))
 }
@@ -331,7 +336,8 @@ async fn put_today(State(st): S, Json(v): Json<Value>) -> Api {
 async fn setup() -> Api {
     let v = tokio::task::spawn_blocking(|| -> Result<Value> {
         let cfg = config::Config::load()?;
-        let checks = config::checks(&cfg);
+        let n = open_db()?.projects()?.iter().filter(|p| !p.missing).count();
+        let checks = config::checks(&cfg, n);
         let ready = checks.iter().all(|c| c["ok"] == true);
         Ok(json!({"config": cfg, "home": config::home(), "checks": checks, "ready": ready}))
     })
@@ -339,13 +345,35 @@ async fn setup() -> Api {
     Ok(Json(v))
 }
 
-async fn save_config(State(st): S, Json(cfg): Json<config::Config>) -> Api {
-    if !cfg.repo.trim().is_empty() && !config::expand(cfg.repo.trim()).is_dir() {
-        return Err(anyhow!("{} is not a folder", cfg.repo).into());
+async fn save_config(State(st): S, Json(mut cfg): Json<config::Config>) -> Api {
+    cfg.roots = cfg.roots.iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
+    cfg.roots.dedup();
+    if let Some(r) = cfg.roots.iter().find(|r| !config::expand(r).is_dir()) {
+        return Err(anyhow!("{r} is not a folder").into());
     }
+    let rescan = config::Config::load()?.roots != cfg.roots;
     cfg.save()?;
+    if rescan {
+        let st2 = st.clone();
+        tokio::task::spawn_blocking(move || runner::scan(&st2)).await??;
+    }
     st.wake.notify_one();
     setup().await
+}
+
+async fn projects(State(st): S) -> Api {
+    Ok(Json(json!(st.db.lock().unwrap().projects()?)))
+}
+
+async fn scan_projects(State(st): S) -> Api {
+    let st2 = st.clone();
+    tokio::task::spawn_blocking(move || runner::scan(&st2)).await??;
+    projects(State(st)).await
+}
+
+async fn set_project(State(st): S, Json(p): Json<db::Project>) -> Api {
+    st.db.lock().unwrap().set_project(&p)?;
+    projects(State(st)).await
 }
 
 /// The MCP servers Claude Code has for agent runs, from `claude mcp list`, run where the agents run.
@@ -403,19 +431,6 @@ async fn connector_login(Json(l): Json<Login>) -> Api {
     }
 }
 
-async fn repos() -> Api {
-    Ok(Json(json!(tokio::task::spawn_blocking(config::find_repos).await?)))
-}
-
-#[derive(Deserialize)]
-struct DetectQ {
-    repo: String,
-}
-
-async fn detect(Query(q): Query<DetectQ>) -> Api {
-    Ok(Json(tokio::task::spawn_blocking(move || config::detect(&config::expand(&q.repo))).await?))
-}
-
 async fn list_sessions(State(st): S) -> Api {
     let s = st.sessions.lock().unwrap();
     Ok(Json(json!(s.values().map(|s| json!({"alive": s.alive(), "info": s.info})).collect::<Vec<_>>())))
@@ -436,7 +451,7 @@ struct NewSession {
 
 async fn new_session(State(st): S, Json(n): Json<NewSession>) -> Api {
     let id = st.next_session.fetch_add(1, Ordering::Relaxed);
-    let cwd = if n.cwd.trim().is_empty() { config::Config::load()?.repo } else { n.cwd };
+    let cwd = if n.cwd.trim().is_empty() { "~".into() } else { n.cwd };
     let cmd = if n.cmd == "shell" { "shell" } else { "claude" };
     let title = if n.title.trim().is_empty() { format!("{cmd} {id}") } else { n.title };
     let s = sessions::spawn(id, &title, &cwd, cmd)?;
@@ -467,6 +482,12 @@ async fn serve() -> Result<()> {
     let cfg = config::Config::load()?;
     let d = open_db()?;
     d.end_orphan_runs()?;
+    // Items from before projects were all for the one repo of the old config.
+    if !cfg.repo.trim().is_empty() {
+        let repo = config::tilde(&config::expand(cfg.repo.trim()));
+        d.0.execute("UPDATE items SET project=? WHERE project=''", [&repo])?;
+        cfg.save()?;
+    }
     let st = Arc::new(AppState {
         db: Mutex::new(d),
         running: Mutex::new(HashMap::new()),
@@ -489,10 +510,10 @@ async fn serve() -> Result<()> {
         .route("/api/today", get(get_today).put(put_today))
         .route("/api/setup", get(setup))
         .route("/api/config", put(save_config))
-        .route("/api/repos", get(repos))
+        .route("/api/projects", get(projects).put(set_project))
+        .route("/api/projects/scan", post(scan_projects))
         .route("/api/connectors", get(connectors))
         .route("/api/connectors/login", post(connector_login))
-        .route("/api/detect", get(detect))
         .route("/api/sessions", get(list_sessions).post(new_session))
         .route("/api/sessions/{id}", axum::routing::delete(end_session))
         .route("/api/sessions/{id}/ws", get(session_ws))

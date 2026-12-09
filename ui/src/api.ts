@@ -3,8 +3,12 @@ import { useEffect, useState, useCallback } from "react";
 export type Item = {
   id: number; kind: string; stage: string; title: string; body: string; spec: string;
   parent: number | null; blocked_by: number[]; pr_url: string | null; question: string | null;
-  auto_ok: boolean; version: number; lease: string | null; updated: number; needs_you: boolean;
+  auto_ok: boolean; version: number; lease: string | null; updated: number; needs_you: boolean; project: string;
 };
+export type Project = { path: string; name: string; base: string; test: string; build: string; remote: string; missing: boolean };
+
+/** A project's folder name, from its path. */
+export const projectName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 export type Event = { id: number; item: number; kind: string; actor: string; body: string; created: number };
 
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {

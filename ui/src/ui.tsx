@@ -8,7 +8,7 @@ import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { Checkbox as BaseCheckbox } from "@base-ui/react/checkbox";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import type { ButtonHTMLAttributes, ReactNode, InputHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ReactNode, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
 export function cn(...c: ClassValue[]) {
   return twMerge(clsx(c));
@@ -60,6 +60,16 @@ export function Input({ className, ...p }: InputHTMLAttributes<HTMLInputElement>
 
 export function Textarea({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea className={cn(field, "resize-y", className)} {...p} />;
+}
+
+/** A native select, styled as a field, with its own chevron. */
+export function Select({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className={cn("relative block", className)}>
+      <select className={cn(field, "cursor-pointer appearance-none pr-9")} {...p}>{children}</select>
+      <Chevron className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 rotate-90 text-content-muted" />
+    </span>
+  );
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {

@@ -36,6 +36,25 @@ pub struct Item {
     pub lease: Option<String>,
     pub updated: i64,
     pub needs_you: bool,
+    /// The repo this item is for, as a path such as `~/code/app`. Stories take their epic's.
+    pub project: String,
+}
+
+/// A git repo found under one of the scanned folders. `edited` keeps your base and test over what a scan detects.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Project {
+    pub path: String,
+    pub name: String,
+    pub base: String,
+    pub test: String,
+    #[serde(default)]
+    pub build: String,
+    /// GitHub `owner/name` of origin; empty when there is none and the Worker cannot open PRs.
+    #[serde(default)]
+    pub remote: String,
+    /// Not found by the last scan.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -84,11 +103,14 @@ CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY, role TEXT NOT NULL, slot TEXT NOT NULL, item INTEGER,
   started INTEGER NOT NULL, ended INTEGER, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS today(date TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects(
+  path TEXT PRIMARY KEY, name TEXT NOT NULL, base TEXT NOT NULL, test TEXT NOT NULL, build TEXT NOT NULL DEFAULT '',
+  remote TEXT NOT NULL DEFAULT '', missing INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0);
 INSERT OR IGNORE INTO agents VALUES
   ('planner',0,15,1,0),('refiner',0,15,2,0),('worker',0,15,2,0),('reconciler',1,5,1,0),('assistant',0,60,1,0);
 ";
 
-const COLS: &str = "id,kind,stage,title,body,spec,parent,blocked_by,pr_url,question,auto_ok,version,lease,lease_at,updated";
+const COLS: &str = "id,kind,stage,title,body,spec,parent,blocked_by,pr_url,question,auto_ok,version,lease,lease_at,updated,project";
 
 fn row_item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     let stage: String = r.get(2)?;
@@ -111,6 +133,7 @@ fn row_item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
         version: r.get(11)?,
         lease,
         updated: r.get(14)?,
+        project: r.get(15)?,
     })
 }
 
@@ -126,6 +149,11 @@ impl Db {
         c.busy_timeout(std::time::Duration::from_secs(10))?;
         c.execute_batch("PRAGMA journal_mode=WAL;")?;
         c.execute_batch(SCHEMA)?;
+        // Boards from before projects: add the column; the server fills it from the old single repo.
+        let has: bool = c.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='project'")?.exists([])?;
+        if !has {
+            c.execute_batch("ALTER TABLE items ADD COLUMN project TEXT NOT NULL DEFAULT ''")?;
+        }
         Ok(Db(c))
     }
 
@@ -171,12 +199,17 @@ impl Db {
         Ok(())
     }
 
-    pub fn create(&self, kind: &str, stage: &str, title: &str, body: &str, parent: Option<i64>, actor: &str) -> Result<Item> {
+    /// Creates an item. A story with no project of its own takes its parent's.
+    pub fn create(&self, kind: &str, stage: &str, title: &str, body: &str, parent: Option<i64>, project: &str, actor: &str) -> Result<Item> {
         check_stage(stage)?;
+        let project = match (project.trim(), parent) {
+            ("", Some(p)) => self.get(p)?.project,
+            (p, _) => p.to_string(),
+        };
         let t = now();
         self.0.execute(
-            "INSERT INTO items(kind,stage,title,body,parent,created,updated) VALUES(?,?,?,?,?,?,?)",
-            params![kind, stage, title, body, parent, t, t],
+            "INSERT INTO items(kind,stage,title,body,parent,project,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+            params![kind, stage, title, body, parent, project, t, t],
         )?;
         let id = self.0.last_insert_rowid();
         self.event(id, "created", actor, &format!("{kind} in {stage}"))?;
@@ -358,6 +391,51 @@ impl Db {
         Ok(())
     }
 
+    // Projects.
+
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let mut st = self.0.prepare("SELECT path,name,base,test,build,remote,missing FROM projects ORDER BY name COLLATE NOCASE, path")?;
+        let v = st
+            .query_map([], |r| {
+                Ok(Project { path: r.get(0)?, name: r.get(1)?, base: r.get(2)?, test: r.get(3)?, build: r.get(4)?,
+                             remote: r.get(5)?, missing: r.get(6)? })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn project(&self, path: &str) -> Result<Project> {
+        self.projects()?.into_iter().find(|p| p.path == path).ok_or_else(|| anyhow!("no project {path}"))
+    }
+
+    /// Records a scan: adds new repos, refreshes detected values you have not edited, marks the rest missing.
+    pub fn sync_projects(&mut self, found: &[crate::config::Found]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("UPDATE projects SET missing=1", [])?;
+        for f in found {
+            tx.execute(
+                "INSERT INTO projects(path,name,base,test,remote) VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(path) DO UPDATE SET name=?2, remote=?5, missing=0,
+                   base=CASE WHEN edited THEN base ELSE ?3 END, test=CASE WHEN edited THEN test ELSE ?4 END",
+                params![f.path, f.name, f.base, f.test, f.remote],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Your own base, test and build for a project. Later scans keep them.
+    pub fn set_project(&self, p: &Project) -> Result<()> {
+        let n = self.0.execute(
+            "UPDATE projects SET base=?,test=?,build=?,edited=1 WHERE path=?",
+            params![p.base.trim(), p.test.trim(), p.build.trim(), p.path],
+        )?;
+        if n == 0 {
+            bail!("no project {}", p.path);
+        }
+        Ok(())
+    }
+
     // Today.
 
     pub fn today(&self, date: &str) -> Result<Value> {
@@ -386,8 +464,8 @@ mod tests {
     #[test]
     fn claim_skips_blocked_leased_and_questioned_items() {
         let mut d = db();
-        let a = d.create("story", "ready", "a", "", None, "you").unwrap();
-        let b = d.create("story", "ready", "b", "", None, "you").unwrap();
+        let a = d.create("story", "ready", "a", "", None, "", "you").unwrap();
+        let b = d.create("story", "ready", "b", "", None, "", "you").unwrap();
         d.patch(b.id, &Patch { blocked_by: Some(vec![a.id]), ..Default::default() }, "you").unwrap();
         let got = d.claim_next(&["ready"], "w1").unwrap().unwrap();
         assert_eq!(got.id, a.id);
@@ -403,10 +481,28 @@ mod tests {
     #[test]
     fn stale_version_is_a_conflict() {
         let mut d = db();
-        let a = d.create("story", "spec", "a", "", None, "you").unwrap();
+        let a = d.create("story", "spec", "a", "", None, "", "you").unwrap();
         d.patch(a.id, &Patch { version: Some(a.version), title: Some("x".into()), ..Default::default() }, "you").unwrap();
         let e = d.patch(a.id, &Patch { version: Some(a.version), ..Default::default() }, "you").unwrap_err();
         assert!(e.to_string().starts_with("conflict"));
+    }
+
+    #[test]
+    fn stories_take_their_epics_project_and_scans_keep_your_edits() {
+        let mut d = db();
+        let e = d.create("epic", "intake", "e", "", None, "~/code/app", "you").unwrap();
+        assert_eq!(d.create("story", "spec", "s", "", Some(e.id), "", "p1").unwrap().project, "~/code/app");
+        let f = |test: &str| crate::config::Found {
+            path: "~/code/app".into(), name: "app".into(), base: "main".into(), test: test.into(), remote: "me/app".into(),
+        };
+        d.sync_projects(&[f("npm test")]).unwrap();
+        let mut p = d.project("~/code/app").unwrap();
+        p.test = "pnpm test".into();
+        d.set_project(&p).unwrap();
+        d.sync_projects(&[f("npm test")]).unwrap();
+        assert_eq!(d.project("~/code/app").unwrap().test, "pnpm test");
+        d.sync_projects(&[]).unwrap();
+        assert!(d.project("~/code/app").unwrap().missing);
     }
 
     #[test]
