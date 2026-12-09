@@ -36,6 +36,22 @@ impl Session {
         self.alive.load(Ordering::Relaxed)
     }
 
+    /// Types `text` once the program has drawn its screen and gone quiet, e.g. `/mcp` into a fresh Claude Code.
+    pub async fn type_when_ready(&self, text: &str) {
+        let mut last = 0;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let len = self.buf.lock().unwrap().len();
+            if len > 0 && len == last {
+                break;
+            }
+            last = len;
+        }
+        let _ = self.writer.lock().unwrap().write_all(text.as_bytes());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let _ = self.writer.lock().unwrap().write_all(b"\r");
+    }
+
     pub fn kill(&self) {
         let _ = self.child.lock().unwrap().kill();
     }

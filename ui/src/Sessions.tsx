@@ -38,9 +38,9 @@ function Term({ id }: { id: number }) {
   return <div ref={el} className="h-full w-full" />;
 }
 
-export function Sessions() {
+export function Sessions({ initial }: { initial?: number }) {
   const [list, reload] = usePoll<Session[]>("/sessions", 5000);
-  const [cur, setCur] = useState<number | null>(null);
+  const [cur, setCur] = useState<number | null>(initial ?? null);
   const [cwd, setCwd] = useState("");
   const [err, setErr] = useState("");
   const start = async (cmd: string) => {

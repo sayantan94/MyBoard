@@ -118,7 +118,7 @@ pub fn detect(repo: &std::path::Path) -> serde_json::Value {
     serde_json::json!({"base": base, "test": test})
 }
 
-/// Git repos one or two levels under the usual code folders, newest first, for the project picker.
+/// Git repos up to three levels under the usual code folders, newest first, for the project picker.
 pub fn find_repos() -> Vec<String> {
     let h = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     let mut found: Vec<(std::time::SystemTime, String)> = vec![];
@@ -134,7 +134,7 @@ pub fn find_repos() -> Vec<String> {
                 if is_git_repo(&p) {
                     let t = std::fs::metadata(p.join(".git")).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
                     found.push((t, p.display().to_string().replacen(&h.display().to_string(), "~", 1)));
-                } else if depth < 1 {
+                } else if depth < 2 {
                     stack.push((p, depth + 1));
                 }
             }

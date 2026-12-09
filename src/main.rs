@@ -348,6 +348,61 @@ async fn save_config(State(st): S, Json(cfg): Json<config::Config>) -> Api {
     setup().await
 }
 
+/// The MCP servers Claude Code has for agent runs, from `claude mcp list`, run where the agents run.
+async fn connectors() -> Api {
+    let out = tokio::process::Command::new("claude")
+        .args(["mcp", "list"])
+        .current_dir(config::home())
+        .output()
+        .await?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let list: Vec<Value> = text
+        .lines()
+        .filter_map(|l| {
+            let (name, rest) = l.split_once(": ")?;
+            let (target, status) = rest.rsplit_once(" - ")?;
+            let ok = status.contains('✔');
+            let kind = if name.starts_with("claude.ai ") { "claude.ai" } else { "local" };
+            let status = status.trim_start_matches(|c: char| !c.is_alphanumeric()).split(" — ").next().unwrap_or(status);
+            Some(json!({"name": name.trim_start_matches("claude.ai "), "id": name, "kind": kind,
+                        "target": target, "ok": ok, "status": status}))
+        })
+        .collect();
+    Ok(Json(json!(list)))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    id: String,
+}
+
+/// The sign-in link of one connector, from `claude mcp login <name> --no-browser`, which prints it and exits.
+async fn connector_login(Json(l): Json<Login>) -> Api {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::process::Command::new("claude")
+            .args(["mcp", "login", &l.id, "--no-browser"])
+            .current_dir(config::home())
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow!("claude mcp login took too long"))??;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // The link may be wrapped in a terminal hyperlink escape, which repeats it: take the first copy only.
+    let url = text.find("https://").map(|i| {
+        let rest = &text[i..];
+        let end = rest[8..].find("https://").map(|j| j + 8).unwrap_or(rest.len());
+        let end = rest[..end].find(|c: char| c.is_whitespace() || c == '\x1b' || c == '\x07').unwrap_or(end);
+        rest[..end].to_string()
+    });
+    match url {
+        Some(u) => Ok(Json(json!({"url": u}))),
+        None => Err(anyhow!("{}", text.trim()).into()),
+    }
+}
+
 async fn repos() -> Api {
     Ok(Json(json!(tokio::task::spawn_blocking(config::find_repos).await?)))
 }
@@ -374,6 +429,9 @@ struct NewSession {
     cmd: String,
     #[serde(default)]
     title: String,
+    /// Typed into the session once it is ready, such as `/mcp`.
+    #[serde(default)]
+    input: String,
 }
 
 async fn new_session(State(st): S, Json(n): Json<NewSession>) -> Api {
@@ -383,6 +441,10 @@ async fn new_session(State(st): S, Json(n): Json<NewSession>) -> Api {
     let title = if n.title.trim().is_empty() { format!("{cmd} {id}") } else { n.title };
     let s = sessions::spawn(id, &title, &cwd, cmd)?;
     st.sessions.lock().unwrap().insert(id, s.clone());
+    if !n.input.trim().is_empty() {
+        let (s2, input) = (s.clone(), n.input.trim().to_string());
+        tokio::spawn(async move { s2.type_when_ready(&input).await });
+    }
     Ok(Json(json!(s.info)))
 }
 
@@ -428,6 +490,8 @@ async fn serve() -> Result<()> {
         .route("/api/setup", get(setup))
         .route("/api/config", put(save_config))
         .route("/api/repos", get(repos))
+        .route("/api/connectors", get(connectors))
+        .route("/api/connectors/login", post(connector_login))
         .route("/api/detect", get(detect))
         .route("/api/sessions", get(list_sessions).post(new_session))
         .route("/api/sessions/{id}", axum::routing::delete(end_session))

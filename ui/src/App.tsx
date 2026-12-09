@@ -72,7 +72,7 @@ export function App() {
         {page === "actions" && <Actions />}
         {page === "item" && <ItemPage id={Number(arg)} />}
         {page === "agents" && <Agents />}
-        {page === "sessions" && <Sessions />}
+        {page === "sessions" && <Sessions key={arg} initial={arg ? Number(arg) : undefined} />}
         {page === "settings" && <Settings />}
       </main>
     </div>

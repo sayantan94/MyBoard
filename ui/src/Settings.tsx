@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, usePoll } from "./api";
-import { Button, ErrorText, Input, PageHeader, Panel, Skeleton, Textarea, cn } from "./ui";
+import { Button, ErrorText, Input, PageHeader, Panel, Skeleton, Textarea, buttonClass, cn } from "./ui";
 
 export type Check = { id: string; ok: boolean; label: string; fix: string };
 export type Config = {
@@ -48,6 +48,85 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
       {children}
       {hint && <span className="type-body-sm text-content-secondary">{hint}</span>}
     </label>
+  );
+}
+
+type Connector = { id: string; name: string; kind: string; target: string; ok: boolean; status: string };
+
+/** Starts Claude Code with /mcp open in a Sessions terminal, where each connector can be signed in. */
+async function openMcp() {
+  const s = await api<{ id: number }>("/sessions", "POST", { cmd: "claude", cwd: "~", title: "Connectors", input: "/mcp" });
+  location.hash = `#/sessions/${s.id}`;
+}
+
+/** Opens a connector's claude.ai sign-in page. The tab opens at once so the browser does not block it. */
+async function signIn(c: Connector) {
+  if (c.kind !== "claude.ai") return openMcp();
+  const tab = window.open("", "_blank");
+  try {
+    const { url } = await api<{ url: string }>("/connectors/login", "POST", { id: c.id });
+    if (tab) tab.location.href = url; else location.href = url;
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
+}
+
+function Connectors() {
+  const [list, setList] = useState<Connector[] | null>(null);
+  const [pending, setPending] = useState("");
+  const [err, setErr] = useState("");
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    setErr("");
+    try { setList(await api<Connector[]>("/connectors")); }
+    catch (e: any) { setErr(e.message); }
+    finally { setChecking(false); }
+  };
+  useEffect(() => { check(); }, []);
+  return (
+    <Panel
+      title="Connectors"
+      aside={<Button size="sm" variant="ghost" disabled={checking} onClick={check}>{checking ? "Checking" : "Check again"}</Button>}
+    >
+      <p className="mb-4 text-content-secondary">
+        The Assistant reads your mail, calendar and chat through Claude Code connectors. Sign in to each one here, once.
+      </p>
+      {!list && !err && <Skeleton className="h-24" />}
+      {list && list.length === 0 && <p className="mb-4 text-content-secondary">No connectors yet.</p>}
+      {list && list.length > 0 && (
+        <ul className="mb-4 divide-y divide-line rounded-lg ring-1 ring-line">
+          {list.map((c) => (
+            <li key={c.id} className="flex items-center gap-3 px-3 py-2.5">
+              <Mark ok={c.ok} />
+              <span className="min-w-0">
+                <span className="block">{c.name}</span>
+                <span className="block truncate type-body-sm text-content-secondary">{c.kind === "claude.ai" ? "claude.ai connector" : c.target}</span>
+              </span>
+              <span className={cn("ml-auto shrink-0 type-body-sm", c.ok ? "text-content-secondary" : "text-red-600")}>
+                {c.ok ? "Reachable" : c.status}
+              </span>
+              <Button size="sm" disabled={pending === c.id} onClick={() => {
+                setPending(c.id);
+                setErr("");
+                signIn(c).catch((e) => setErr(e.message)).finally(() => setPending(""));
+              }}>Sign in</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorText>{err}</ErrorText>
+      <div className="flex flex-wrap items-center gap-2">
+        <a className={buttonClass("primary")} href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">Add a connector</a>
+        <Button variant="ghost" onClick={() => openMcp().catch((e) => setErr(e.message))}>Open /mcp in Sessions</Button>
+      </div>
+      <p className="mt-3 type-body-sm text-content-secondary">
+        Reachable means Claude Code can reach the connector, not that you are signed in. If the Today page says a source
+        needs sign-in, press Sign in on it and approve on claude.ai. Add a connector opens claude.ai, where Gmail, Google
+        Calendar, Slack and others live; new ones show up here, and agent runs pick them up on their next start.
+      </p>
+    </Panel>
   );
 }
 
@@ -149,6 +228,8 @@ export function Settings() {
               </div>
             </div>
           </Panel>
+
+          <Connectors />
 
           <Panel title="Agents">
             <div className="flex flex-col gap-4">
