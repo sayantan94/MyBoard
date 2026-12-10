@@ -243,7 +243,17 @@ async fn new_item(State(st): S, Json(n): Json<NewItem>) -> Api {
     let p = d.project(&n.project).map_err(|_| anyhow!("pick a project for this request"))?;
     let i = d.create("epic", "intake", n.title.trim(), &n.body, None, &p.path, "you")?;
     let i = d.patch(i.id, &Patch { auto_ok: Some(n.auto_ok), ..Default::default() }, "you")?;
+    drop(d);
+    kick(&st, &i.stage);
     Ok(Json(json!(i)))
+}
+
+/// Starts the agent that owns `stage` now, instead of at its next scheduled check.
+fn kick(st: &AppState, stage: &str) {
+    if let Some(role) = ["planner", "refiner", "worker"].into_iter().find(|r| runner::role_info(r).is_some_and(|(s, _)| s.contains(&stage))) {
+        st.forced.lock().unwrap().push(role.into());
+    }
+    st.wake.notify_one();
 }
 
 async fn get_item(State(st): S, Path(id): Path<i64>) -> Api {
@@ -264,7 +274,7 @@ struct Act {
     body: String,
 }
 
-/// Your moves on an item: approve a spec, answer a question, ask for changes on a PR, comment, drop.
+/// Your moves on an item: approve a spec, answer a question, send a spec or PR back with changes, comment, drop.
 async fn act(State(st): S, Path(id): Path<i64>, Json(a): Json<Act>) -> Api {
     let mut d = st.db.lock().unwrap();
     let set = |stage: &str| Patch { stage: Some(stage.into()), ..Default::default() };
@@ -274,13 +284,24 @@ async fn act(State(st): S, Path(id): Path<i64>, Json(a): Json<Act>) -> Api {
     let item = match a.action.as_str() {
         "approve" => d.patch(id, &set("ready"), "you")?,
         "answer" => d.patch(id, &Patch { question: Some(String::new()), ..Default::default() }, "you")?,
-        "changes" => d.patch(id, &set("changes"), "you")?,
+        // Your note goes back to the agent that owns the work: the Refiner for a spec, the Worker for a PR.
+        "changes" => {
+            if a.body.trim().is_empty() {
+                return Err(anyhow!("write what you want changed").into());
+            }
+            let to = match d.get(id)?.stage.as_str() {
+                "spec_review" => "spec",
+                "pr" => "changes",
+                s => return Err(anyhow!("nothing to send back from {s}").into()),
+            };
+            d.patch(id, &set(to), "you")?
+        }
         "drop" => d.patch(id, &set("dropped"), "you")?,
         "comment" => d.get(id)?,
         other => return Err(anyhow!("unknown action {other}").into()),
     };
     drop(d);
-    st.wake.notify_one();
+    kick(&st, &item.stage);
     Ok(Json(json!(item)))
 }
 

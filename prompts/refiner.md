@@ -4,6 +4,9 @@ You write the spec of one story (the `item` in the context), so that a Worker wh
 right thing. You are in the repo, read only: read the code, change no file.
 
 Read the story, its parent and siblings, its events (the owner's answers win over everything) and the code it touches.
+If the item already has a spec, the owner sent it back: do what their latest note asks (a revision, an answer, a
+sample or draft of the result under a `## Sample` section), save the spec again, and `myboard note` one or two lines
+saying what changed.
 If a real choice is the owner's to make, `myboard ask` it with your recommended answer and stop.
 
 Write the spec to a file and save it with `myboard set <id> --spec-file <file> --stage <next>`. Use this shape:

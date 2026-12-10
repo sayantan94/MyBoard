@@ -19,7 +19,7 @@ export function nextStep(i: Item) {
     case "intake": return i.lease ? "The Planner is splitting it into stories" : "Waits for the Planner";
     case "planned": return "Stories are on their way";
     case "spec": return i.lease ? "The Refiner is writing the spec" : "Waits for the Refiner";
-    case "spec_review": return "Spec ready for your approval";
+    case "spec_review": return "Spec ready: approve it, or send it back to the Refiner with what to change";
     case "ready": return i.blocked_by.length ? `Waits on ${i.blocked_by.map(fl).join(", ")}` : "Waits for a Worker";
     case "building": return "The Worker is building it";
     case "changes": return "The Worker is making your changes";
@@ -211,15 +211,16 @@ export function ItemPage({ id }: { id: number }) {
           <div className="flex flex-col gap-3">
             {i.question && <p><span className="font-[450] text-content-accent">Question</span> <span className="text-content-primary">{i.question}</span></p>}
             {!i.question && <p className="text-content-secondary">{nextStep(i)}.</p>}
-            <Field label={i.question ? "Your answer" : "Comment or instruction"}>
+            <Field label={i.question ? "Your answer" : ["spec_review", "pr"].includes(i.stage) ? "Changes or a question for the agent" : "Note"}>
               <Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} />
             </Field>
             <ErrorText>{err}</ErrorText>
             <div className="flex flex-wrap items-center gap-2">
               {i.question && <Button variant="primary" disabled={busy || !text.trim()} onClick={() => act("answer")}>Answer</Button>}
               {i.stage === "spec_review" && !i.question && <Button variant="primary" disabled={busy} onClick={() => act("approve")}>Approve spec</Button>}
-              {i.stage === "pr" && <Button disabled={busy || !text.trim()} onClick={() => act("changes")}>Request changes</Button>}
-              <Button variant="ghost" disabled={busy || !text.trim()} onClick={() => act("comment")}>Comment</Button>
+              {i.stage === "spec_review" && !i.question && <Button disabled={busy || !text.trim()} onClick={() => act("changes")}>Send to Refiner</Button>}
+              {i.stage === "pr" && <Button disabled={busy || !text.trim()} onClick={() => act("changes")}>Send to Worker</Button>}
+              <Button variant="ghost" disabled={busy || !text.trim()} onClick={() => act("comment")} title="Adds a note to the timeline without starting an agent">Add note</Button>
               {open && (
                 <span className="ml-auto">
                   <ConfirmButton label="Drop" title={`Drop ${fl(i.id)}?`} confirm="Drop item" disabled={busy}
