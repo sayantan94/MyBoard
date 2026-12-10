@@ -3,7 +3,7 @@ import { api, usePoll, fl, ago, projectName, STAGE_LABEL, type Item, type Event 
 import { useProjects } from "./Settings";
 import {
   Button, Card, ConfirmButton, Dot, Empty, ErrorText, Field, Icon, Input, Markdown, PageHeader, Row, Section,
-  Select, SkeletonRows, Switch, Textarea,
+  Select, SkeletonRows, Switch, Textarea, cn,
 } from "./ui";
 
 export function stageIcon(i: Item) {
@@ -168,6 +168,7 @@ export function ItemPage({ id }: { id: number }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [tab, setTab] = useState<string | null>(null);
   if (loadErr) return <div className="container-page pt-14"><ErrorText>{loadErr}</ErrorText></div>;
   if (!data) return <div className="container-page pt-14"><SkeletonRows /></div>;
   const { item: i, parent, events, children } = data;
@@ -241,14 +242,38 @@ export function ItemPage({ id }: { id: number }) {
         </Section>
       )}
       {children.length > 0 && <Section label="Stories" count={children.length}>{children.map((c) => <ItemRow key={c.id} i={c} />)}</Section>}
-      {i.body && <Section label="Description"><Markdown text={i.body} className="max-w-prose" /></Section>}
-      {i.spec && <Section label="Spec"><Markdown text={i.spec} /></Section>}
-      <Section label="Timeline" count={events.length}>
-        <ol>
-          {events.slice().reverse().map((e) => <TimelineEntry key={e.id} e={e} />)}
-        </ol>
-      </Section>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          i.spec ? ["spec", "Spec", <Card className="p-6"><Markdown text={i.spec} /></Card>] : null,
+          i.body ? ["request", "Request", <Card className="p-6"><Markdown text={i.body} /></Card>] : null,
+          ["activity", `Activity ${events.length}`, <ol>{events.slice().reverse().map((e) => <TimelineEntry key={e.id} e={e} />)}</ol>],
+        ]}
+      />
     </div>
+  );
+}
+
+type Tab = [string, string, ReactNode] | null;
+
+/** Spec, request and activity share one place; the first tab that exists opens. */
+function Tabs({ value, onChange, tabs }: { value: string | null; onChange: (v: string) => void; tabs: Tab[] }) {
+  const list = tabs.filter((t): t is [string, string, ReactNode] => !!t);
+  const cur = list.find((t) => t[0] === value) ?? list[0];
+  return (
+    <section className="mb-10">
+      <div role="tablist" className="mb-4 flex gap-5 border-b border-line">
+        {list.map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={k === cur[0]} onClick={() => onChange(k)}
+            className={cn("-mb-px border-b-2 pb-2 font-[450] transition-colors",
+              k === cur[0] ? "border-content-primary text-content-primary" : "border-transparent text-content-muted hover:text-content-secondary")}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel">{cur[2]}</div>
+    </section>
   );
 }
 

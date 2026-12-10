@@ -90,7 +90,10 @@
 @utility prose-lite {
   @apply break-words;
   & > * + * { @apply mt-3; }
-  & h1, & h2, & h3, & h4 { @apply mt-6 font-[450] text-content-primary first:mt-0; }
+  & h1, & h2, & h3, & h4 { @apply mt-7 font-semibold tracking-tight text-content-primary first:mt-0; }
+  & h1 { @apply text-xl; }
+  & h2 { @apply border-b border-line pb-1.5 text-base; }
+  & h3 { @apply text-sm; }
   & ul { @apply list-disc pl-5; }
   & ol { @apply list-decimal pl-5; }
   & li + li { @apply mt-1; }
